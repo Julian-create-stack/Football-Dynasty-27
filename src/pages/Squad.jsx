@@ -174,7 +174,8 @@ function Pitch({ data, onSlot, onBench, onAuto, saving }) {
   const { club, squad, formations, tactics, lineup } = data
   const formation = formations.find((f) => f.key === tactics.formation) || formations[0]
   const byId = useMemo(() => Object.fromEntries(squad.map((p) => [p.id, p])), [squad])
-  const slotMap = Object.fromEntries(lineup.starters.map((s) => [s.slot, s.playerId]))
+  // Only squad members occupy slots — a departed player must never hold a slot index.
+  const slotMap = Object.fromEntries(lineup.starters.filter((s) => byId[s.playerId]).map((s) => [s.slot, s.playerId]))
   return (
     <div>
       <div className="mb-3 flex items-center justify-between">
@@ -295,12 +296,19 @@ function TacticsTab({ data, reload, notify }) {
     const slot = picker.slot
     const existing = lineup.starters.find((s) => s.slot === slot)
     const other = lineup.starters.find((s) => s.playerId === playerId)
+    // Vacant slot + a player who is already in the XI: nothing to swap, keep the XI as is.
+    if (!existing && other) { setPicker(null); return }
     const starters = lineup.starters.map((s) => {
       if (s.slot === slot) return { playerId, slot }
-      if (other && s.slot === other.slot) return { playerId: existing?.playerId, slot: s.slot }
+      if (other && s.slot === other.slot) return existing ? { playerId: existing.playerId, slot: s.slot } : s
       return s
     }).filter((s) => s.playerId != null)
-    const bench = lineup.bench.filter((id) => id !== playerId && !starters.some((s) => s.playerId === id))
+    // A vacant slot has no entry to replace, so the chosen player must be added.
+    if (!existing) starters.push({ playerId, slot })
+    starters.sort((a, b) => a.slot - b.slot)
+    const bench = [...lineup.bench, ...(existing ? [existing.playerId] : [])]
+      .filter((id) => id !== playerId && !starters.some((s) => s.playerId === id))
+      .slice(0, 9)
     saveLineup(starters, bench)
     setPicker(null)
   }

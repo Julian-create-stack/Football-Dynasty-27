@@ -3,7 +3,7 @@ import { NavLink, Outlet, useNavigate, Navigate, useLocation } from 'react-route
 import clsx from 'clsx'
 import {
   LayoutDashboard, Shield, Users, Telescope, ArrowLeftRight, Trophy, CalendarDays, Building2,
-  Sparkles, Wallet, ChevronRight, Loader2, LogOut, CalendarPlus, CircleDot,
+  Sparkles, Wallet, ChevronRight, Loader2, LogOut, CalendarPlus, CircleDot, Swords,
 } from 'lucide-react'
 import { useGame } from '../store.jsx'
 import { money, dateLong, ordinal } from '../lib/format.js'
@@ -17,6 +17,7 @@ const NAV = [
   { to: '/scouting', label: 'Scouting', icon: Telescope },
   { to: '/transfers', label: 'Transfers', icon: ArrowLeftRight },
   { to: '/competitions', label: 'Competitions', icon: Trophy },
+  { to: '/fixtures', label: 'Fixtures', icon: Swords },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/club', label: 'Club', icon: Building2 },
 ]

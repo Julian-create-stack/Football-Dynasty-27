@@ -47,6 +47,11 @@ export default function Transfers() {
   async function resolveOffer(offerId, accept) {
     try {
       const r = await api.post('/transfers/offer/resolve', { offerId, accept })
+      if (accept && r?.ok === false) {
+        notify(r.message || 'That transfer could not be completed', 'error')
+        await load()
+        return
+      }
       notify(accept ? 'Offer accepted — player sold' : 'Offer rejected', accept ? 'success' : 'info')
       await load(); await refresh()
     } catch (e) { notify(e.message, 'error') }
@@ -115,7 +120,8 @@ export default function Transfers() {
                       <td className="text-white/40">{wage(p.wage)}</td>
                       <td className={clsx(p.contractEnd <= (game?.save?.season || 2026) + 1 ? 'text-amber-300' : 'text-white/45')}>{p.contractEnd}</td>
                       <td onClick={(e) => e.stopPropagation()}>
-                        {!own && <Btn size="sm" variant="primary" disabled={!data.windowOpen} onClick={() => setBidTarget(p)}>Bid</Btn>}
+                        {!own && !p.movedThisWindow && <Btn size="sm" variant="primary" disabled={!data.windowOpen} onClick={() => setBidTarget(p)}>Bid</Btn>}
+                        {!own && p.movedThisWindow && <Chip tone="amber" className="whitespace-nowrap">Moved</Chip>}
                         {own && <Chip>Yours</Chip>}
                       </td>
                     </tr>

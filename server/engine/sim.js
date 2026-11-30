@@ -141,7 +141,7 @@ function ensure(saveId, clubId, squad, tactics, slots) {
 }
 
 function mkSide(team, side) {
-  return {
+  const s = {
     side,
     clubId: team.club.id,
     name: team.club.name,
@@ -151,15 +151,56 @@ function mkSide(team, side) {
     reputation: team.club.reputation,
     tactics: team.tactics,
     formation: team.tactics.formation,
-    starters: team.starters.map((s) => ({ playerId: s.playerId, slot: s.slot })),
+    starters: team.starters.map((st) => ({ playerId: st.playerId, slot: st.slot })),
     bench: team.bench.map((p) => p.id),
     squad: Object.fromEntries(team.squad.map((p) => [p.id, p])),
     subsUsed: 0,
     score: 0,
     stats: { shots: 0, sot: 0, corners: 0, fouls: 0, yellow: 0, red: 0, xg: 0, poss: 50 },
-    ratings: {},
-    played: {},
+    contrib: {},
   }
+  for (const st of s.starters) enterPitch(s, st.playerId, st.slot, true)
+  return s
+}
+
+// Per-player contribution ledger: the single source of truth for ratings and stats.
+function enterPitch(s, playerId, slot, started = false) {
+  if (!s.contrib[playerId]) {
+    s.contrib[playerId] = {
+      min: 0, goals: 0, assists: 0, saves: 0, yellow: 0, red: 0,
+      started, slot, noise: rand(-0.16, 0.16),
+    }
+  }
+  return s.contrib[playerId]
+}
+
+/**
+ * Final (and live) match rating for one player. Built from what the player
+ * actually did — goals, assists, saves, cards, minutes and the team's result —
+ * so a late substitute who scores is rated on his contribution rather than
+ * punished for a short appearance, and a goal alone does not guarantee a high mark.
+ */
+export function ratingOf(state, side, playerId) {
+  const s = state[side]
+  const c = s.contrib[playerId]
+  if (!c || c.min <= 0) return null
+  const p = s.squad[playerId]
+  const gf = s.score
+  const ga = side === 'home' ? state.away.score : state.home.score
+  const group = p ? POSITION_GROUP[p.position] : 'MID'
+  let delta = 0
+  delta += Math.min(3, c.goals) * 0.8
+  delta += Math.min(3, c.assists) * 0.55
+  delta += Math.min(12, c.saves) * 0.14
+  delta -= c.yellow * 0.28
+  delta -= c.red * 1.3
+  if (group === 'GK') delta -= ga * 0.3
+  else if (group === 'DEF') delta -= ga * 0.13
+  else delta -= ga * 0.05
+  if (ga === 0 && c.min >= 60 && (group === 'GK' || group === 'DEF')) delta += 0.7
+  delta += gf > ga ? 0.28 : gf < ga ? -0.22 : 0
+  const weight = clamp(c.min / 60, 0.45, 1)
+  return Math.round(clamp(6.55 + delta * weight + c.noise, 3.5, 10) * 10) / 10
 }
 
 export function buildMatchState(saveId, fixture, { persist = false } = {}) {
@@ -169,8 +210,6 @@ export function buildMatchState(saveId, fixture, { persist = false } = {}) {
   if (!home || !away) throw new Error('Missing team')
   const h = mkSide(home, 'home')
   const a = mkSide(away, 'away')
-  for (const p of [...home.starters.map((s) => s.player), ...home.bench]) h.ratings[p.id] = 6.3
-  for (const p of [...away.starters.map((s) => s.player), ...away.bench]) a.ratings[p.id] = 6.3
   const state = {
     fixtureId: fixture.id,
     competition: fixture.competition,
@@ -203,12 +242,6 @@ function currentStrength(state, side) {
   return teamStrength(sidePlayers(state, side), slots, s.tactics)
 }
 
-function addRating(state, side, playerId, delta) {
-  const s = state[side]
-  if (s.ratings[playerId] == null) return
-  s.ratings[playerId] = clamp(s.ratings[playerId] + delta, 3.5, 10)
-}
-
 function event(state, minute, type, club, text, extra = {}) {
   const e = { minute, type, club, text, ...extra }
   state.events.push(e)
@@ -219,9 +252,14 @@ function scorerCandidates(state, side) {
   return sidePlayers(state, side).filter((p) => p.position !== 'GK')
 }
 
+function keeperOf(state, side) {
+  const s = state[side]
+  const st = s.starters.find((x) => s.squad[x.playerId]?.position === 'GK')
+  return st ? { st, player: s.squad[st.playerId] } : null
+}
+
 function doGoal(state, minute, side) {
   const s = state[side]
-  const opp = side === 'home' ? 'away' : 'home'
   const cands = scorerCandidates(state, side)
   if (!cands.length) return
   const scorer = weightedPick(cands, scoreWeight)
@@ -231,12 +269,8 @@ function doGoal(state, minute, side) {
   s.stats.shots++
   s.stats.sot++
   s.stats.xg = Math.round((s.stats.xg + rand(0.12, 0.55)) * 100) / 100
-  addRating(state, side, scorer.id, 1.15)
-  if (assister) addRating(state, side, assister.id, 0.7)
-  for (const p of sidePlayers(state, opp)) {
-    if (p.position === 'GK') addRating(state, opp, p.id, -0.22)
-    else if (POSITION_GROUP[p.position] === 'DEF') addRating(state, opp, p.id, -0.14)
-  }
+  enterPitch(s, scorer.id, s.starters.find((st) => st.playerId === scorer.id)?.slot ?? 0).goals++
+  if (assister) enterPitch(s, assister.id, s.starters.find((st) => st.playerId === assister.id)?.slot ?? 0).assists++
   event(state, minute, 'goal', side, `GOAL! ${scorer.name} scores for ${s.name}${assister ? `, assisted by ${assister.name}` : ''}.`, {
     playerId: scorer.id, playerName: scorer.name, assistId: assister?.id, assistName: assister?.name,
     score: [state.home.score, state.away.score],
@@ -252,9 +286,10 @@ function doShot(state, minute, side, onTarget) {
   s.stats.xg = Math.round((s.stats.xg + rand(0.03, 0.22)) * 100) / 100
   if (onTarget) {
     s.stats.sot++
-    const gk = sidePlayers(state, side === 'home' ? 'away' : 'home').find((p) => p.position === 'GK')
-    if (gk) addRating(state, side === 'home' ? 'away' : 'home', gk.id, 0.14)
-    event(state, minute, 'save', side, `${shooter.name} tests the keeper${gk ? `, ${gk.name} saves` : ''}.`, { playerId: shooter.id, playerName: shooter.name })
+    const opp = side === 'home' ? 'away' : 'home'
+    const gk = keeperOf(state, opp)
+    if (gk) enterPitch(state[opp], gk.player.id, gk.st.slot).saves++
+    event(state, minute, 'save', side, `${shooter.name} tests the keeper${gk ? `, ${gk.player.name} saves` : ''}.`, { playerId: shooter.id, playerName: shooter.name })
   } else {
     event(state, minute, 'shot', side, `${shooter.name} fires off target for ${s.name}.`, { playerId: shooter.id, playerName: shooter.name })
   }
@@ -267,14 +302,15 @@ function doCard(state, minute, side) {
   const p = weightedPick(cands, (x) => 100 - (x.attrs?.composure ?? 60) + (x.attrs?.aggression ?? 60) * 0.4)
   s.stats.fouls++
   const red = Math.random() < 0.012
+  const slot = s.starters.find((st) => st.playerId === p.id)?.slot ?? 0
   if (red) {
     s.stats.red++
-    addRating(state, side, p.id, -1.1)
+    enterPitch(s, p.id, slot).red++
     s.starters = s.starters.filter((st) => st.playerId !== p.id)
     event(state, minute, 'red', side, `RED CARD! ${p.name} is sent off for ${s.name}.`, { playerId: p.id, playerName: p.name })
   } else if (Math.random() < 0.19) {
     s.stats.yellow++
-    addRating(state, side, p.id, -0.25)
+    enterPitch(s, p.id, slot).yellow++
     event(state, minute, 'yellow', side, `Yellow card for ${p.name} (${s.name}).`, { playerId: p.id, playerName: p.name })
   } else {
     event(state, minute, 'foul', side, `Foul by ${p.name}.`, { playerId: p.id, playerName: p.name })
@@ -287,18 +323,15 @@ function doInjury(state, minute, side) {
   if (!cands.length) return
   const p = weightedPick(cands, (x) => 40 + (100 - (x.fitness ?? 100)) * 4)
   const weeks = Math.random() < 0.6 ? 1 : Math.random() < 0.8 ? 3 : 6
-  if (s.squad[p.id]) s.squad[p.id].__injury = { weeks }
   state.injuries.push({ playerId: p.id, clubId: s.clubId, name: p.name, weeks })
-  addRating(state, side, p.id, -0.3)
   event(state, minute, 'injury', side, `${p.name} pulls up injured and cannot continue.`, { playerId: p.id, playerName: p.name })
   if (s.bench.length && s.subsUsed < 5) {
     const sub = s.bench.shift()
     const slot = s.starters.find((st) => st.playerId === p.id)?.slot ?? 0
     s.starters = s.starters.filter((st) => st.playerId !== p.id)
     s.starters.push({ playerId: sub.id, slot })
-    s.ratings[sub.id] = 6.2
+    enterPitch(s, sub.id, slot, false)
     s.subsUsed++
-    s.played[sub.id] = true
     event(state, minute, 'sub', side, `${sub.name} replaces ${p.name}.`, { playerId: sub.id, playerName: sub.name })
   }
 }
@@ -317,11 +350,19 @@ function aiSubs(state, minute, side) {
   const slot = outP ? s.starters.find((st) => st.playerId === outP.id)?.slot ?? 0 : s.starters.find((st) => s.squad[st.playerId]?.position === 'GK')?.slot ?? 0
   if (outP) s.starters = s.starters.filter((st) => st.playerId !== outP.id)
   s.starters.push({ playerId: sub.id, slot })
-  s.ratings[sub.id] = 6.2
-  s.played[sub.id] = true
+  enterPitch(s, sub.id, slot, false)
   s.subsUsed++
-  if (outP) s.played[outP.id] = true
   event(state, minute, 'sub', side, `${sub.name} comes on for ${outP ? outP.name : s.name}.`, { playerId: sub.id, playerName: sub.name })
+}
+
+function accrueMinutes(state) {
+  for (const side of ['home', 'away']) {
+    const s = state[side]
+    for (const st of s.starters) {
+      const c = s.contrib[st.playerId]
+      if (c) c.min += 1
+    }
+  }
 }
 
 export function tickMatch(state, minutes = 1) {
@@ -329,6 +370,7 @@ export function tickMatch(state, minutes = 1) {
   const target = Math.min(90, state.minute + minutes)
   for (let m = state.minute + 1; m <= target; m++) {
     state.minute = m
+    accrueMinutes(state)
     if (m === 45) {
       event(state, 45, 'ht', null, `Half-time: ${state.home.name} ${state.home.score} - ${state.away.score} ${state.away.name}.`)
       continue
@@ -366,9 +408,6 @@ export function tickMatch(state, minutes = 1) {
         aiSubs(state, m, Math.random() < 0.5 ? 'home' : 'away')
       }
     }
-    if (m === 45) {
-      event(state, 45, 'ht', null, `Half-time: ${state.home.name} ${state.home.score} - ${state.away.score} ${state.away.name}.`)
-    }
   }
   if (target >= 90) {
     state.finished = true
@@ -377,15 +416,39 @@ export function tickMatch(state, minutes = 1) {
   return state
 }
 
+function participantList(state, side) {
+  const s = state[side]
+  return Object.keys(s.contrib)
+    .map((key) => {
+      const id = Number(key)
+      const c = s.contrib[key]
+      const p = s.squad[id]
+      if (!p || !c || c.min <= 0) return null
+      const onPitch = s.starters.some((st) => st.playerId === id)
+      return {
+        id: p.id, name: p.name, position: p.position, number: p.squadNumber, ovr: p.ovr,
+        fitness: p.fitness, rating: ratingOf(state, side, id), minutes: c.min,
+        goals: c.goals, assists: c.assists, saves: c.saves, yellow: c.yellow, red: c.red,
+        started: !!c.started, slot: c.slot, onPitch,
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => (a.started === b.started ? (a.started ? a.slot - b.slot : b.minutes - a.minutes) : a.started ? -1 : 1))
+}
+
 export function publicState(state, { reveal = true } = {}) {
   const side = (s) => ({
     clubId: s.clubId, name: s.name, short: s.short, color1: s.color1, color2: s.color2,
     score: s.score, formation: s.tactics.formation, subsUsed: s.subsUsed,
     stats: s.stats,
     tactics: s.tactics,
+    players: participantList(state, s.side),
     starters: s.starters.map((st) => {
       const p = s.squad[st.playerId]
-      return p ? { id: p.id, name: p.name, position: p.position, slot: st.slot, ovr: p.ovr, fitness: p.fitness, rating: Math.round((s.ratings[p.id] || 6.2) * 10) / 10, number: p.squadNumber } : null
+      return p ? {
+        id: p.id, name: p.name, position: p.position, slot: st.slot, ovr: p.ovr, fitness: p.fitness,
+        rating: ratingOf(state, s.side, p.id), minutes: s.contrib[p.id]?.min ?? 0, number: p.squadNumber,
+      } : null
     }).filter(Boolean),
     bench: s.bench.map((id) => {
       const p = s.squad[id]
@@ -404,77 +467,51 @@ export function publicState(state, { reveal = true } = {}) {
 }
 
 export function applyResult(saveId, fixture, state) {
+  const already = db.prepare('SELECT played FROM fixtures WHERE save_id=? AND id=?').get(saveId, fixture.id)
+  if (!already || already.played) return { homeScore: state.home.score, awayScore: state.away.score, duplicate: true }
+
   const season = fixture.season
   const save = getSave(saveId)
   const date = save.date
   const homeScore = state.home.score
   const awayScore = state.away.score
   const poss = state.home.stats.poss
-  const stats = { home: state.home.stats, away: state.away.stats, possession: [poss, 100 - poss] }
+  const lineups = { home: participantList(state, 'home'), away: participantList(state, 'away') }
+  const stats = { home: state.home.stats, away: state.away.stats, possession: [poss, 100 - poss], lineups }
   db.prepare('UPDATE fixtures SET played=1, home_goals=?, away_goals=?, events=?, stats=?, attendance=? WHERE save_id=? AND id=?')
     .run(homeScore, awayScore, JSON.stringify(state.events), JSON.stringify(stats), state.attendance || 0, saveId, fixture.id)
 
-  const upsert = db.prepare(`INSERT INTO stats (save_id,player_id,season,apps,starts,goals,assists,minutes,rating_sum,yellow,red,clean_sheets)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+  const upsert = db.prepare(`INSERT INTO stats (save_id,player_id,season,apps,starts,goals,assists,minutes,rating_sum,yellow,red,clean_sheets,saves)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(save_id,player_id,season) DO UPDATE SET
       apps=apps+excluded.apps, starts=starts+excluded.starts, goals=goals+excluded.goals, assists=assists+excluded.assists,
       minutes=minutes+excluded.minutes, rating_sum=rating_sum+excluded.rating_sum, yellow=yellow+excluded.yellow,
-      red=red+excluded.red, clean_sheets=clean_sheets+excluded.clean_sheets`)
+      red=red+excluded.red, clean_sheets=clean_sheets+excluded.clean_sheets, saves=saves+excluded.saves`)
   const updatePlayer = db.prepare('UPDATE players SET fitness=?, morale=?, form=?, injured_until=?, injury_type=?, suspension=? WHERE save_id=? AND id=?')
-  const goalMap = {}
-  const assistMap = {}
-  const cardMap = {}
-  for (const e of state.events) {
-    if (e.type === 'goal' && e.playerId) goalMap[e.playerId] = (goalMap[e.playerId] || 0) + 1
-    if (e.type === 'goal' && e.assistId) assistMap[e.assistId] = (assistMap[e.assistId] || 0) + 1
-    if (e.type === 'yellow' && e.playerId) cardMap[e.playerId] = { y: (cardMap[e.playerId]?.y || 0) + 1, r: cardMap[e.playerId]?.r || 0 }
-    if (e.type === 'red' && e.playerId) cardMap[e.playerId] = { y: cardMap[e.playerId]?.y || 0, r: 1 }
-  }
   const userClub = save.club_id
   const injuredList = []
+
   for (const side of ['home', 'away']) {
     const s = state[side]
     const isHome = side === 'home'
     const gf = isHome ? homeScore : awayScore
     const ga = isHome ? awayScore : homeScore
     const result = gf > ga ? 1 : gf < ga ? -1 : 0
-    const concededZero = ga === 0
-    for (const st of s.starters) {
-      const p = s.squad[st.playerId]
+    for (const entry of lineups[side]) {
+      const p = s.squad[entry.id]
       if (!p) continue
-      const rating = clamp((s.ratings[p.id] || 6.2) + (result > 0 ? 0.18 : result < 0 ? -0.12 : 0), 3.5, 10)
-      const minutes = st.__minutes ?? 90
+      const minutes = entry.minutes
+      const concededZero = ga === 0
       const cs = concededZero && minutes >= 60 && ['GK', 'DEF'].includes(POSITION_GROUP[p.position]) ? 1 : 0
-      upsert.run(saveId, p.id, season, 1, 1, goalMap[p.id] || 0, assistMap[p.id] || 0, minutes,
-        Math.round(rating * 10) / 10, cardMap[p.id]?.y || 0, cardMap[p.id]?.r || 0, cs)
-      const fatigue = 4 + (s.tactics.pressing ?? 3) * 0.9 + (s.tactics.tempo ?? 3) * 0.6 + rand(-1, 2)
+      upsert.run(saveId, p.id, season, 1, entry.started ? 1 : 0, entry.goals, entry.assists, minutes,
+        entry.rating, entry.yellow, entry.red, cs, entry.saves)
+      const fatigue = (4 + (s.tactics.pressing ?? 3) * 0.9 + (s.tactics.tempo ?? 3) * 0.6 + rand(-1, 2)) * (minutes / 90)
       const newFit = clamp(Math.round((p.fitness ?? 100) - fatigue), 18, 100)
       const moraleDelta = result > 0 ? 2 : result < 0 ? -2 : 0
-      const newMorale = clamp(Math.round((p.morale ?? 75) + moraleDelta + (rating - 6.8) * 1.2), 25, 95)
-      const newForm = clamp((p.form ?? 0) * 0.8 + (rating - 6.9) * 0.5, -1.5, 1.5)
-      let injuredUntil = p.injuredUntil || null
-      let injuryType = p.injuryType || null
-      if (p.__injury) {
-        const days = p.__injury.weeks * 7 + Math.floor(rand(0, 6))
-        const d = new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000)
-        injuredUntil = d.toISOString().slice(0, 10)
-        injuryType = p.__injury.weeks >= 4 ? 'Long-term injury' : p.__injury.weeks >= 2 ? 'Muscle injury' : 'Knock'
-        injuredList.push({ clubId: s.clubId, playerId: p.id, name: p.name, until: injuredUntil, type: injuryType })
-        db.prepare('INSERT INTO injury_history (save_id,player_id,date,type,days) VALUES (?,?,?,?,?)')
-          .run(saveId, p.id, date, injuryType, days)
-      }
-      const susp = cardMap[p.id]?.r ? 1 + (Math.random() < 0.35 ? 1 : 0) : Math.max(0, (p.suspension || 0) - (p.suspension > 0 ? 1 : 0))
-      updatePlayer.run(newFit, newMorale, Math.round(newForm * 100) / 100, injuredUntil, injuryType, susp, saveId, p.id)
-    }
-    for (const pid of Object.keys(s.played)) {
-      if (s.starters.some((st) => st.playerId === Number(pid))) continue
-      const p = s.squad[pid]
-      if (!p) continue
-      const rating = s.ratings[p.id] || 6.2
-      upsert.run(saveId, p.id, season, 1, 0, goalMap[p.id] || 0, assistMap[p.id] || 0, 25, Math.round(rating * 10) / 10,
-        cardMap[p.id]?.y || 0, cardMap[p.id]?.r || 0, 0)
-      updatePlayer.run(clamp(Math.round((p.fitness ?? 100) - 4), 20, 100), clamp(Math.round((p.morale ?? 75) + (result > 0 ? 2 : -1)), 25, 95),
-        Math.round(clamp((p.form ?? 0) * 0.9 + (rating - 6.8) * 0.35, -1.5, 1.5) * 100) / 100, p.injuredUntil || null, p.injuryType || null, p.suspension || 0, saveId, p.id)
+      const newMorale = clamp(Math.round((p.morale ?? 75) + moraleDelta + (entry.rating - 6.8) * 1.2), 25, 95)
+      const newForm = clamp((p.form ?? 0) * 0.8 + (entry.rating - 6.9) * 0.5, -1.5, 1.5)
+      const susp = entry.red ? 1 + (Math.random() < 0.35 ? 1 : 0) : Math.max(0, (p.suspension || 0) - (p.suspension > 0 ? 1 : 0))
+      updatePlayer.run(newFit, newMorale, Math.round(newForm * 100) / 100, p.injuredUntil || null, p.injuryType || null, susp, saveId, p.id)
     }
     // suspensions tick down for players who were already suspended
     db.prepare('UPDATE players SET suspension = MAX(0, suspension - 1) WHERE save_id=? AND club_id=? AND suspension>0 AND id NOT IN (SELECT player_id FROM lineups WHERE save_id=? AND club_id=? AND slot<20)')
@@ -568,9 +605,7 @@ export function makeSub(state, side, outId, inId) {
   s.starters = s.starters.filter((st) => st.playerId !== Number(outId))
   s.starters.push({ playerId: Number(inId), slot: slot.slot })
   s.bench.splice(idx, 1)
-  s.ratings[inId] = 6.2
-  s.played[inId] = true
-  s.played[outId] = true
+  enterPitch(s, Number(inId), slot.slot, false)
   s.subsUsed++
   event(state, state.minute, 'sub', side, `${sub.name} replaces ${s.squad[outId]?.name}.`, { playerId: Number(inId), playerName: sub.name })
   return { ok: true }

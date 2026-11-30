@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
-import { Binoculars, FileSearch, Filter, Loader2, Search, Star, Target, Telescope, Trash2, TrendingUp, Users, X } from 'lucide-react'
+import { ArrowUpDown, Binoculars, FileSearch, Filter, Loader2, Search, Star, Target, Telescope, Trash2, TrendingUp, Users, X } from 'lucide-react'
 import { api } from '../api.js'
 import { useGame } from '../store.jsx'
 import ClubBadge from '../components/ClubBadge.jsx'
@@ -14,6 +14,21 @@ const LEAGUES = [
   ['bundesliga', 'Bundesliga'], ['serie-a', 'Serie A'], ['ligue-1', 'Ligue 1'],
 ]
 const POSITIONS = ['all', 'GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LW', 'RW', 'ST']
+const SORT_LABEL = { ovr: 'rating', pot: 'potential', wage: 'wage' }
+
+function SortHead({ label, sortKey, sort, onSort }) {
+  const active = sort.key === sortKey
+  return (
+    <th>
+      <button type="button" onClick={() => onSort(sortKey)}
+        className={clsx('inline-flex items-center gap-1 uppercase transition hover:text-white/70', active && 'text-[#9fc0ff]')}>
+        {label}
+        <ArrowUpDown size={9} className={active ? 'text-[#9fc0ff]' : 'opacity-30'} />
+        {active && <span className="text-[8px]">{sort.dir === 'desc' ? '▼' : '▲'}</span>}
+      </button>
+    </th>
+  )
+}
 
 export default function Scouting() {
   const navigate = useNavigate()
@@ -31,6 +46,8 @@ export default function Scouting() {
   const [report, setReport] = useState(null)
   const [reportBusy, setReportBusy] = useState(null)
   const [shortlistData, setShortlistData] = useState([])
+  const [sort, setSort] = useState({ key: 'pot', dir: 'desc' })
+  const toggleSort = (key) => setSort((s) => ({ key, dir: s.key === key && s.dir === 'desc' ? 'asc' : 'desc' }))
 
   const params = useMemo(() => {
     const p = new URLSearchParams()
@@ -41,9 +58,9 @@ export default function Scouting() {
     if (potMin) p.set('potMin', potMin)
     if (valueMax) p.set('valueMax', Number(valueMax) * 1e6)
     if (nationality !== 'all') p.set('nationality', nationality)
-    p.set('sort', 'pot'); p.set('dir', 'desc')
+    p.set('sort', sort.key); p.set('dir', sort.dir)
     return p.toString()
-  }, [league, pos, q, ageMax, ovrMin, potMin, valueMax, nationality])
+  }, [league, pos, q, ageMax, ovrMin, potMin, valueMax, nationality, sort])
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -125,12 +142,23 @@ export default function Scouting() {
         <Panel className="overflow-hidden">
           <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
             <span className="text-[12px] text-white/50">{loading ? 'Scanning…' : `${data?.total ?? 0} prospects found`}</span>
-            <span className="text-[10.5px] text-white/30">Sorted by potential</span>
+            <span className="text-[10.5px] text-white/30">
+              Sorted by {SORT_LABEL[sort.key] || sort.key} · {sort.dir === 'desc' ? 'highest first' : 'lowest first'}
+            </span>
           </div>
           {loading && !data ? <Spinner label="Scouting" /> : (
             <TableWrap maxH="max-h-[calc(100vh-330px)]">
               <table className="data-table">
-                <thead><tr><th>Player</th><th>Club</th><th>Age</th><th>Pos</th><th>OVR</th><th>POT</th><th>Value</th><th>Wage</th><th>Report</th><th></th></tr></thead>
+                <thead>
+                  <tr>
+                    <th>Player</th><th>Club</th><th>Age</th><th>Pos</th>
+                    <SortHead label="OVR" sortKey="ovr" sort={sort} onSort={toggleSort} />
+                    <SortHead label="POT" sortKey="pot" sort={sort} onSort={toggleSort} />
+                    <th>Value</th>
+                    <SortHead label="Wage" sortKey="wage" sort={sort} onSort={toggleSort} />
+                    <th>Report</th><th></th>
+                  </tr>
+                </thead>
                 <tbody>
                   {data?.players.map((p) => (
                     <tr key={p.id} onClick={() => navigate(`/players/${p.id}`)}>

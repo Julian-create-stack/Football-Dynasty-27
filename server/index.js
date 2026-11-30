@@ -9,7 +9,7 @@ import {
 } from './engine/world.js'
 import { advance, simulateUserFixture, nextUserFixture, rolloverSeason } from './engine/advance.js'
 import { startLiveMatch, tickLiveMatch, publicState, makeSub, simulateFixture, tickMatch, applyResult } from './engine/sim.js'
-import { evaluateTransferOffer, evaluateContractOffer, releasePlayer, promoteYouth, resolveOffer, marketValue, isWindowOpen, contractYearsLeft, generateIncomingOffers, wageExpectation } from './engine/transfers.js'
+import { evaluateTransferOffer, evaluateContractOffer, releasePlayer, promoteYouth, resolveOffer, marketValue, isWindowOpen, contractYearsLeft, generateIncomingOffers, wageExpectation, hasTransferredThisPeriod, transferPeriod } from './engine/transfers.js'
 import { FORMATIONS, SQUAD_ROLES, formationSlots, POSITION_LABEL, POSITION_GROUP, autoLineup } from './engine/positions.js'
 import { TOP_LEAGUES, SECOND_LEAGUES, SEED_CLUBS, LEAGUES, PAIR_TIER2 } from './engine/data.js'
 import { COMPETITION_NAMES, CUP_BY_COUNTRY } from './engine/fixtures.js'
@@ -198,7 +198,15 @@ api.get('/squad', withSave((req, res, save) => {
   const statsMap = Object.fromEntries(stats.map((s) => [s.player_id, s]))
   const enrich = (p) => {
     const s = statsMap[p.id]
-    return { ...p, stats: s ? { apps: s.apps, goals: s.goals, assists: s.assists, minutes: s.minutes, rating: s.apps ? Math.round((s.rating_sum / s.apps) * 10) / 10 : 0 } : { apps: 0, goals: 0, assists: 0, minutes: 0, rating: 0 } }
+    const empty = { apps: 0, goals: 0, assists: 0, minutes: 0, rating: 0, saves: 0, cleanSheets: 0 }
+    return {
+      ...p,
+      stats: s ? {
+        apps: s.apps, goals: s.goals, assists: s.assists, minutes: s.minutes,
+        rating: s.apps ? Math.round((s.rating_sum / s.apps) * 10) / 10 : 0,
+        saves: s.saves || 0, cleanSheets: s.clean_sheets || 0,
+      } : empty,
+    }
   }
   res.json({
     squad: squad.map(enrich),
@@ -216,7 +224,10 @@ api.get('/squad', withSave((req, res, save) => {
 
 api.post('/squad/lineup', withSave((req, res, save) => {
   const { starters, bench } = req.body || {}
-  if (!Array.isArray(starters) || starters.length !== 11) return res.status(400).json({ error: 'Starting XI must have 11 players' })
+  // A partially filled XI (10/11 while juggling players) is a valid working state:
+  // the match engine fills any gap from the squad. Only over-filling is rejected.
+  if (!Array.isArray(starters) || starters.length > 11) return res.status(400).json({ error: 'A starting XI cannot have more than 11 players' })
+  if (starters.some((s) => !Number.isInteger(s.slot) || s.slot < 0 || s.slot > 10)) return res.status(400).json({ error: 'Invalid position selected' })
   const squad = getSquad(save.id, save.club_id)
   const ids = new Set(squad.map((p) => p.id))
   const all = [...starters.map((s) => s.playerId), ...(bench || [])]
@@ -336,6 +347,10 @@ function playerQuery(save, params, { forScouting = false } = {}) {
     WHERE ${where.join(' AND ')}`
   const countArgs = [season, ...args]
   const total = db.prepare(`SELECT COUNT(*) c ${base}`).get(...countArgs).c
+  const period = transferPeriod(save.date)
+  const movedThisWindow = new Set(period
+    ? db.prepare('SELECT DISTINCT player_id FROM transfers WHERE save_id=? AND date>=? AND date<=?').all(save.id, period.start, period.end).map((r) => r.player_id)
+    : [])
   const rows = db.prepare(`SELECT p.*, c.name as club_name, c.league_id as league_id, c.short as club_short, c.reputation as club_rep,
     COALESCE(s.apps,0) as apps, COALESCE(s.goals,0) as goals, COALESCE(s.assists,0) as assists,
     COALESCE(s.minutes,0) as minutes, CASE WHEN COALESCE(s.apps,0)>0 THEN s.rating_sum*1.0/s.apps ELSE 0 END as avg_rating
@@ -347,6 +362,7 @@ function playerQuery(save, params, { forScouting = false } = {}) {
       clubName: r.club_name, clubShort: r.club_short, leagueId: r.league_id,
       apps: r.apps, goals: r.goals, assists: r.assists, minutes: r.minutes,
       avgRating: r.apps ? Math.round(r.avg_rating * 10) / 10 : 0,
+      movedThisWindow: movedThisWindow.has(r.id),
       askingPrice: forScouting ? null : Math.round(marketValue(r.ovr, r.age, r.pot, Math.max(0, r.contract_end - save.season)) * (r.club_id === save.club_id ? 0 : 1.25) / 1e5) * 1e5,
     })),
   }
@@ -489,7 +505,11 @@ api.get('/transfers', withSave((req, res, save) => {
   res.json({
     windowOpen, budget: club.transfer_budget, balance: club.balance,
     wageBudget: club.wage_budget, wageBill: getSquad(save.id, save.club_id).reduce((s, p) => s + p.wage, 0),
-    market: market.map((r) => ({ ...playerOut(r), clubName: r.club_name || 'Free Agent', clubShort: r.club_short, leagueId: r.league_id, color1: r.color1, color2: r.color2, askingPrice: r.club_id ? Math.round(marketValue(r.ovr, r.age, r.pot, Math.max(0, r.contract_end - save.season)) * 1.25 / 1e5) * 1e5 : 0 })),
+    market: market.map((r) => ({
+      ...playerOut(r), clubName: r.club_name || 'Free Agent', clubShort: r.club_short, leagueId: r.league_id, color1: r.color1, color2: r.color2,
+      askingPrice: r.club_id ? Math.round(marketValue(r.ovr, r.age, r.pot, Math.max(0, r.contract_end - save.season)) * 1.25 / 1e5) * 1e5 : 0,
+      movedThisWindow: r.club_id ? hasTransferredThisPeriod(save.id, r.id, save.date) : false,
+    })),
     offers, history,
     listed: getSquad(save.id, save.club_id).filter((p) => p.transferListed),
   })
@@ -509,16 +529,64 @@ api.post('/transfers/offer/resolve', withSave((req, res, save) => {
   res.json(resolveOffer(save.id, Number(offerId), !!accept))
 }))
 
-api.get('/competitions', withSave((req, res, save) => {
-  const club = getClubRow(save.id, save.club_id)
-  const comp = req.query.comp || club.league_id
-  const competitions = [
+function competitionList() {
+  return [
     ...LEAGUES.map((l) => ({ id: l.id, name: COMPETITION_NAMES[l.id], country: l.country, tier: l.tier, kind: 'league' })),
     ...Object.entries(CUP_BY_COUNTRY).map(([c, id]) => ({ id, name: COMPETITION_NAMES[id], country: c, kind: 'cup' })),
     { id: 'ucl', name: COMPETITION_NAMES.ucl, country: 'Europe', kind: 'europe' },
     { id: 'uel', name: COMPETITION_NAMES.uel, country: 'Europe', kind: 'europe' },
     { id: 'uecl', name: COMPETITION_NAMES.uecl, country: 'Europe', kind: 'europe' },
   ]
+}
+
+function fixtureRowDto(f) {
+  return {
+    id: f.id, competition: f.competition, competitionName: COMPETITION_NAMES[f.competition] || f.competition,
+    round: f.round, matchday: f.matchday, date: f.date, played: !!f.played,
+    homeId: f.home_id, awayId: f.away_id, homeName: f.home_name, awayName: f.away_name,
+    homeShort: f.home_short, awayShort: f.away_short,
+    homeColor: f.home_color, awayColor: f.away_color,
+    homeGoals: f.home_goals, awayGoals: f.away_goals,
+  }
+}
+
+// Every fixture in a competition, including AI-vs-AI matches.
+api.get('/fixtures', withSave((req, res, save) => {
+  const club = getClubRow(save.id, save.club_id)
+  const comp = req.query.comp || club.league_id
+  const { played, club: clubFilter } = req.query
+  let sql = `SELECT f.*, h.name as home_name, h.short as home_short, h.color1 as home_color,
+    a.name as away_name, a.short as away_short, a.color1 as away_color
+    FROM fixtures f JOIN clubs h ON h.save_id=f.save_id AND h.id=f.home_id
+    JOIN clubs a ON a.save_id=f.save_id AND a.id=f.away_id
+    WHERE f.save_id=? AND f.competition=? AND f.season=?`
+  const args = [save.id, comp, save.season]
+  if (clubFilter) { sql += ' AND (f.home_id=? OR f.away_id=?)'; args.push(clubFilter, clubFilter) }
+  if (played === '1') sql += ' AND f.played=1'
+  if (played === '0') sql += ' AND f.played=0'
+  sql += ' ORDER BY f.date ASC, f.id ASC'
+  const rows = db.prepare(sql).all(...args)
+  res.json({
+    selected: comp, competitions: competitionList(), myClubId: save.club_id,
+    fixtures: rows.map(fixtureRowDto),
+  })
+}))
+
+// Read-only report for any fixture, including matches the user's club is not in.
+api.get('/fixture/:id', withSave((req, res, save) => {
+  const f = getFixture(save.id, Number(req.params.id))
+  if (!f) return res.status(404).json({ error: 'Fixture not found' })
+  res.json({
+    played: !!f.played, fixture: f,
+    events: JSON.parse(f.events || '[]'), stats: JSON.parse(f.stats || '{}'),
+    userClubId: save.club_id,
+  })
+}))
+
+api.get('/competitions', withSave((req, res, save) => {
+  const club = getClubRow(save.id, save.club_id)
+  const comp = req.query.comp || club.league_id
+  const competitions = competitionList()
   const isLeague = LEAGUES.some((l) => l.id === comp)
   const table = isLeague ? getTable(save.id, comp, save.season) : null
   const fixtures = db.prepare(`SELECT f.*, h.name as home_name, h.short as home_short, a.name as away_name, a.short as away_short

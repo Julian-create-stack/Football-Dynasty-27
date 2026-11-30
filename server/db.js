@@ -292,4 +292,8 @@ CREATE TABLE IF NOT EXISTS offers (
 );
 `)
 
+// Older careers predate goalkeeper saves being tracked, so add the column on the fly.
+const statColumns = db.prepare('PRAGMA table_info(stats)').all().map((c) => c.name)
+if (!statColumns.includes('saves')) db.exec('ALTER TABLE stats ADD COLUMN saves INTEGER DEFAULT 0')
+
 export const nowIso = () => new Date().toISOString()
