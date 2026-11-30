@@ -7,7 +7,7 @@ import {
   getClubFixtures, getFixture, getNews, getTactics, saveTactics, getLineup, saveLineup,
   addNews, playerOut, clubOut, getPlayerStats, SEASON,
 } from './engine/world.js'
-import { advance, simulateUserFixture, nextUserFixture, rolloverSeason } from './engine/advance.js'
+import { advance, simulateUserFixture, settleMatchday, nextUserFixture, rolloverSeason } from './engine/advance.js'
 import { startLiveMatch, tickLiveMatch, publicState, makeSub, simulateFixture, tickMatch, applyResult } from './engine/sim.js'
 import { evaluateTransferOffer, evaluateContractOffer, releasePlayer, promoteYouth, resolveOffer, marketValue, isWindowOpen, contractYearsLeft, generateIncomingOffers, wageExpectation, hasTransferredThisPeriod, transferPeriod } from './engine/transfers.js'
 import { FORMATIONS, SQUAD_ROLES, formationSlots, POSITION_LABEL, POSITION_GROUP, autoLineup } from './engine/positions.js'
@@ -184,6 +184,7 @@ api.post('/simulate-match', withSave((req, res, save) => {
   if (!f) return res.status(404).json({ error: 'Fixture not found' })
   if (f.home_id !== save.club_id && f.away_id !== save.club_id) return res.status(403).json({ error: 'Not your fixture' })
   const r = simulateUserFixture(save.id, fixtureId)
+  if (r.ok) settleMatchday(save.id, f.date)
   const updated = getFixture(save.id, fixtureId)
   res.json({ ...r, fixture: updated })
 }))
@@ -655,6 +656,7 @@ api.post('/match/:id/tick', withSave((req, res, save) => {
   if (!f || f.played) return res.status(400).json({ error: 'Match not available' })
   const { minutes = 1 } = req.body || {}
   const state = tickLiveMatch(save.id, f, Number(minutes) || 1)
+  if (state.finished) settleMatchday(save.id, f.date)
   res.json({ state: publicState(state), finished: state.finished })
 }))
 
@@ -685,6 +687,7 @@ api.post('/match/:id/sim', withSave((req, res, save) => {
   const f = getFixture(save.id, Number(req.params.id))
   if (!f || f.played) return res.status(400).json({ error: 'Match not available' })
   const state = tickLiveMatch(save.id, f, 90)
+  settleMatchday(save.id, f.date)
   res.json({ state: publicState(state), finished: true })
 }))
 

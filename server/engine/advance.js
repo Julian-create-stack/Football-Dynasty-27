@@ -240,6 +240,13 @@ export function simulateUserFixture(saveId, fixtureId) {
   return { ok: true }
 }
 
+// After the user's own match is finished, play out every other fixture on the
+// same date so the whole matchday's AI vs AI results are ready to compare.
+export function settleMatchday(saveId, date) {
+  const save = getSave(saveId)
+  if (save) processDate(saveId, date, save)
+}
+
 function maintainSquads(saveId, season, date, userClubId) {
   const clubs = db.prepare('SELECT * FROM clubs WHERE save_id=?').all(saveId)
   const free = db.prepare('SELECT * FROM players WHERE save_id=? AND club_id IS NULL AND is_youth=0 ORDER BY ovr DESC').all(saveId)

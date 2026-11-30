@@ -49,8 +49,16 @@ npm ci --omit=dev
 In the admin panel: **Web → Sites → Add a site**, type **Node.js**, and use:
 
 ```text
-Command:   node /home/<account>/ufm/server/index.js
+Command:           npm start
+Working directory: /home/<account>/ufm
 ```
+
+Use `npm start`, not `node server/index.js`. `npm start` runs with
+`NODE_ENV=production`, so the server serves the prebuilt `dist/` folder. A plain
+`node server/index.js` runs the Vite dev server instead, which is not installed
+after `npm ci --omit=dev` — the process crashes and the site shows
+"Connection to upstream failed". If the panel offers environment variables, the
+equivalent is `NODE_ENV=production` plus `node /home/<account>/ufm/server/index.js`.
 
 Save. The site shows its address (`https://<account>.alwaysdata.net`). The app
 reads the port alwaysdata gives it, so no port needs configuring. Open the
@@ -61,8 +69,14 @@ address, pick a club and start a career.
 ```sh
 # after merging a change into main and the Action has finished
 ssh <account>@ssh-<account>.alwaysdata.net
-cd ufm && git pull && npm ci --omit=dev
+cd ~/ufm && git fetch origin deploy && git reset --hard origin/deploy && npm ci --omit=dev
 ```
+
+Use `fetch` + `reset --hard` (not `git pull`): the Action rebuilds `deploy`
+from scratch on every push to `main` and force-pushes it, so the branch is
+rewritten rather than appended to — a plain `git pull` would hit diverging
+histories and refuse. `reset --hard` makes the checkout match the branch
+exactly; your careers in `data/` are git-ignored, so they are untouched.
 
 Then press **Restart** on the site in the admin panel.
 
