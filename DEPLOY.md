@@ -61,8 +61,14 @@ address, pick a club and start a career.
 ```sh
 # after merging a change into main and the Action has finished
 ssh <account>@ssh-<account>.alwaysdata.net
-cd ufm && git pull && npm ci --omit=dev
+cd ~/ufm && git fetch origin deploy && git reset --hard origin/deploy && npm ci --omit=dev
 ```
+
+Use `fetch` + `reset --hard` (not `git pull`): the Action rebuilds `deploy`
+from scratch on every push to `main` and force-pushes it, so the branch is
+rewritten rather than appended to — a plain `git pull` would hit diverging
+histories and refuse. `reset --hard` makes the checkout match the branch
+exactly; your careers in `data/` are git-ignored, so they are untouched.
 
 Then press **Restart** on the site in the admin panel.
 
