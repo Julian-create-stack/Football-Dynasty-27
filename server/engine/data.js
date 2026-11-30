@@ -5,6 +5,16 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const world = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'world.json'), 'utf8'))
 
+// Roster corrections applied on load, on top of the vendored EA snapshot.
+const ROSTER_MOVES = {
+  264652: 'liverpool', // Bradley Barcola: Paris Saint-Germain -> Liverpool
+  261188: 'manchester-city', // Iliman Ndiaye: Everton -> Manchester City
+}
+for (const player of world.players) {
+  const clubId = ROSTER_MOVES[player.id]
+  if (clubId) player.clubId = clubId
+}
+
 export const SEED = world
 export const LEAGUES = world.leagues
 export const SEED_CLUBS = world.clubs
