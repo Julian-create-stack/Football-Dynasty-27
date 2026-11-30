@@ -8,6 +8,7 @@ import {
 import { api } from '../api.js'
 import { useGame } from '../store.jsx'
 import ClubBadge from '../components/ClubBadge.jsx'
+import MatchReportPanel from '../components/MatchReportPanel.jsx'
 import { Btn, Chip, Field, Panel, Select, Spinner, Tabs, Meter } from '../components/ui.jsx'
 import { dateLong, ratingTone } from '../lib/format.js'
 
@@ -33,6 +34,7 @@ export default function Match() {
   const [state, setState] = useState(null)
   const [played, setPlayed] = useState(false)
   const [playedEvents, setPlayedEvents] = useState([])
+  const [playedStats, setPlayedStats] = useState({})
   const [loading, setLoading] = useState(true)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(2)
@@ -46,7 +48,7 @@ export default function Match() {
   useEffect(() => {
     api.get(`/match/${id}`).then((d) => {
       setFixture(d.fixture)
-      if (d.played) { setPlayed(true); setPlayedEvents(d.events || []); setFinished(true) }
+      if (d.played) { setPlayed(true); setPlayedEvents(d.events || []); setPlayedStats(d.stats || {}); setFinished(true) }
       else { setState(d.state); setFinished(d.state.finished) }
     }).catch((e) => notify(e.message, 'error')).finally(() => setLoading(false))
   }, [id])
@@ -315,13 +317,18 @@ export default function Match() {
                   </div>
                   <span className="text-[10px] text-white/30">{s.formation}</span>
                 </div>
-                <div className="scroll-thin max-h-[300px] overflow-y-auto p-2">
-                  {s.starters.map((p) => (
+                <div className="scroll-thin max-h-[340px] overflow-y-auto p-2">
+                  {(s.players || s.starters).map((p) => (
                     <div key={p.id} className="flex items-center gap-2 rounded-lg px-2 py-1">
                       <span className="w-6 text-[10px] text-white/25">{p.number}</span>
                       <span className="w-7 text-[9px] text-white/35">{p.position}</span>
-                      <span className="min-w-0 flex-1 truncate text-[11px] text-white/70">{p.name}</span>
-                      <span className={clsx('text-[11px] font-semibold', ratingTone(p.rating))}>{p.rating?.toFixed(1)}</span>
+                      <span className="min-w-0 flex-1 truncate text-[11px] text-white/70">
+                        {p.name}
+                        {p.goals > 0 && <span className="ml-1 text-[9px] font-bold text-[#c8ff4d]">{'⚽'.repeat(Math.min(3, p.goals))}</span>}
+                        {p.assists > 0 && <span className="ml-1 text-[9px] font-semibold text-[#9fc0ff]">A{p.assists > 1 ? p.assists : ''}</span>}
+                      </span>
+                      {p.minutes != null && <span className="w-7 text-right text-[9px] text-white/25">{p.minutes}'</span>}
+                      <span className={clsx('w-7 text-right text-[11px] font-semibold', ratingTone(p.rating))}>{p.rating?.toFixed(1)}</span>
                     </div>
                   ))}
                 </div>
@@ -329,6 +336,10 @@ export default function Match() {
             )
           })}
         </div>
+      )}
+
+      {played && !state && (
+        <MatchReportPanel fixture={fixture} events={playedEvents} stats={playedStats} userClubId={game?.club?.id} />
       )}
     </div>
   )

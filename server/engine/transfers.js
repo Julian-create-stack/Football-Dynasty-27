@@ -53,14 +53,41 @@ export function contractYearsLeft(player, season) {
   return Math.max(0, (player.contract_end || season) - season)
 }
 
+// A transfer period is one registration window: the summer window (1 July - 1 September)
+// or the winter window (January). A player may only complete one move in each period.
+export function transferPeriod(date) {
+  if (!date) return null
+  const year = Number(date.slice(0, 4))
+  const month = Number(date.slice(5, 7))
+  const day = Number(date.slice(8, 10))
+  if (month === 7 || month === 8 || (month === 9 && day <= 1)) {
+    return { key: `${year}-summer`, start: `${year}-07-01`, end: `${year}-09-01` }
+  }
+  if (month === 1) return { key: `${year - 1}-winter`, start: `${year}-01-01`, end: `${year}-01-31` }
+  return null
+}
+
+export function hasTransferredThisPeriod(saveId, playerId, date) {
+  const period = transferPeriod(date)
+  if (!period) return false
+  return !!db.prepare('SELECT 1 FROM transfers WHERE save_id=? AND player_id=? AND date>=? AND date<=? LIMIT 1')
+    .get(saveId, playerId, period.start, period.end)
+}
+
 export function executeTransfer(saveId, playerId, toClubId, { fee = 0, wage, years = 3, type = 'transfer', date, season }) {
   const player = getPlayerRow(saveId, playerId)
   if (!player) return null
   const fromClub = player.club_id
+  // One completed move per transfer period: a player who has already changed clubs
+  // this window cannot be moved on again until the next window opens.
+  if (fromClub && hasTransferredThisPeriod(saveId, playerId, date)) return null
   const toClub = getClubRow(saveId, toClubId)
   const newWage = wage || Math.round(wageExpectation({ ...player, ovr: player.ovr }, toClub))
   db.prepare('UPDATE players SET club_id=?, wage=?, contract_start=?, contract_end=?, is_youth=0, transfer_listed=0, squad_role=? WHERE save_id=? AND id=?')
     .run(toClubId, newWage, date, season + years, player.squad_role || 'Squad Player', saveId, playerId)
+  // A departed player must not linger in the old club's XI: a stale lineup row shows
+  // as an empty slot on the pitch yet still blocks every lineup save.
+  db.prepare('DELETE FROM lineups WHERE save_id=? AND player_id=?').run(saveId, playerId)
   if (fee > 0 && fromClub) {
     db.prepare('UPDATE clubs SET transfer_budget = transfer_budget + ?, balance = balance + ? WHERE save_id=? AND id=?').run(fee, fee, saveId, fromClub)
     db.prepare('UPDATE clubs SET transfer_budget = MAX(0, transfer_budget - ?), balance = balance - ? WHERE save_id=? AND id=?').run(fee, fee, saveId, toClubId)
@@ -92,6 +119,12 @@ export function evaluateTransferOffer(saveId, { playerId, fee, wage, years, role
   const save = getSave(saveId)
   const player = getPlayerRow(saveId, playerId)
   if (!player) return { accepted: false, message: 'Player not found.' }
+  if (player.club_id && hasTransferredThisPeriod(saveId, playerId, save.date)) {
+    return {
+      accepted: false, stage: 'period',
+      message: `${player.name} has already completed a transfer in this window and cannot move again until the next transfer period.`,
+    }
+  }
   const seller = getClubRow(saveId, player.club_id)
   const buyer = getClubRow(saveId, save.club_id)
   const yearsLeft = contractYearsLeft(player, save.season)
@@ -177,6 +210,7 @@ export function releasePlayer(saveId, playerId) {
   const p = getPlayerRow(saveId, playerId)
   if (!p) return
   db.prepare('UPDATE players SET club_id=NULL, contract_end=?, squad_role=? WHERE save_id=? AND id=?').run(save.season, 'Free Agent', saveId, playerId)
+  db.prepare('DELETE FROM lineups WHERE save_id=? AND player_id=?').run(saveId, playerId)
   addNews(saveId, { date: save.date, type: 'transfer', clubId: save.club_id, title: `${p.name} released`, body: `${p.name} has left the club and is now a free agent.` })
 }
 
@@ -194,8 +228,13 @@ export function aiTransferTick(saveId, maxDeals = 8) {
   const clubs = db.prepare('SELECT * FROM clubs WHERE save_id=?').all(saveId)
   const userClub = save.club_id
   const freeAgents = db.prepare('SELECT * FROM players WHERE save_id=? AND club_id IS NULL ORDER BY ovr DESC LIMIT 60').all(saveId)
+  const period = transferPeriod(save.date)
+  const movedThisWindow = new Set(period
+    ? db.prepare('SELECT DISTINCT player_id FROM transfers WHERE save_id=? AND date>=? AND date<=?').all(saveId, period.start, period.end).map((r) => r.player_id)
+    : [])
   const pool = db.prepare(`SELECT p.*, c.reputation as club_rep, c.league_id as club_league FROM players p JOIN clubs c ON c.save_id=p.save_id AND c.id=p.club_id
-    WHERE p.save_id=? AND p.club_id IS NOT NULL AND p.is_youth=0 AND p.age<=31 AND p.ovr>=60 AND p.club_id!=?`).all(saveId, userClub)
+    WHERE p.save_id=? AND p.club_id IS NOT NULL AND p.is_youth=0 AND p.age<=31 AND p.ovr>=60 AND p.club_id!=?`)
+    .all(saveId, userClub).filter((p) => !movedThisWindow.has(p.id))
   const squads = {}
   for (const c of clubs) squads[c.id] = []
   for (const p of db.prepare('SELECT club_id, id, position, ovr FROM players WHERE save_id=? AND is_youth=0 AND club_id IS NOT NULL').all(saveId)) {
@@ -282,6 +321,7 @@ export function generateIncomingOffers(saveId) {
     if (made >= 3) break
     if (Math.random() > 0.12) continue
     if (p.ovr < 72) continue
+    if (hasTransferredThisPeriod(saveId, p.id, save.date)) continue
     const buyer = clubs[Math.floor(Math.random() * Math.min(clubs.length, 14))]
     if (!buyer || buyer.reputation < 5) continue
     const value = marketValue(p.ovr, p.age, p.pot, Math.max(0, p.contractEnd - save.season))
@@ -309,9 +349,14 @@ export function resolveOffer(saveId, offerId, accept) {
     return { ok: true, accepted: false }
   }
   const p = getPlayerRow(saveId, offer.player_id)
+  if (hasTransferredThisPeriod(saveId, offer.player_id, save.date)) {
+    db.prepare('UPDATE offers SET status=? WHERE id=?').run('expired', offerId)
+    return { ok: false, message: `${p?.name || 'This player'} has already completed a transfer in this window.` }
+  }
   const res = executeTransfer(saveId, offer.player_id, offer.from_club, {
     fee: offer.fee, wage: offer.wage, years: offer.years, type: 'transfer', date: save.date, season: save.season,
   })
+  if (!res) return { ok: false, message: `${p?.name || 'This player'} could not be transferred.` }
   db.prepare('UPDATE offers SET status=? WHERE id=?').run('accepted', offerId)
   addNews(saveId, { date: save.date, type: 'transfer', clubId: save.club_id, title: `${p.name} sold`, body: `${p.name} has joined ${getClubRow(saveId, offer.from_club)?.name} for £${(offer.fee / 1e6).toFixed(1)}m.` })
   return { ok: true, accepted: true, transfer: res }

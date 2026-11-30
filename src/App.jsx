@@ -11,9 +11,11 @@ import PlayerProfile from './pages/PlayerProfile.jsx'
 import Scouting from './pages/Scouting.jsx'
 import Transfers from './pages/Transfers.jsx'
 import Competitions from './pages/Competitions.jsx'
+import Fixtures from './pages/Fixtures.jsx'
 import Calendar from './pages/Calendar.jsx'
 import Club from './pages/Club.jsx'
 import Match from './pages/Match.jsx'
+import MatchReport from './pages/MatchReport.jsx'
 
 export default function App() {
   const { toast } = useGame()
@@ -29,9 +31,11 @@ export default function App() {
           <Route path="/scouting" element={<Scouting />} />
           <Route path="/transfers" element={<Transfers />} />
           <Route path="/competitions" element={<Competitions />} />
+          <Route path="/fixtures" element={<Fixtures />} />
           <Route path="/calendar" element={<Calendar />} />
           <Route path="/club" element={<Club />} />
           <Route path="/match/:id" element={<Match />} />
+          <Route path="/report/:id" element={<MatchReport />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

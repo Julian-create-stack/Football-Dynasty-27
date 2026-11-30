@@ -300,9 +300,22 @@ export function saveTactics(saveId, clubId, t) {
 
 export function getLineup(saveId, clubId) {
   const rows = db.prepare('SELECT player_id, slot FROM lineups WHERE save_id=? AND club_id=? ORDER BY slot').all(saveId, clubId)
+  // Self-healing: a player who left the club (transfer, release) must never keep a
+  // lineup row. Left behind, it shows as an empty pitch slot while still making the
+  // server reject every lineup save with "Player not in squad".
+  let valid = rows
+  if (rows.length) {
+    const squadIds = new Set(db.prepare('SELECT id FROM players WHERE save_id=? AND club_id=? AND is_youth=0').all(saveId, clubId).map((r) => r.id))
+    const stale = rows.filter((r) => !squadIds.has(r.player_id))
+    if (stale.length) {
+      const del = db.prepare('DELETE FROM lineups WHERE save_id=? AND club_id=? AND player_id=?')
+      for (const r of stale) del.run(saveId, clubId, r.player_id)
+      valid = rows.filter((r) => squadIds.has(r.player_id))
+    }
+  }
   return {
-    starters: rows.filter((r) => r.slot < 20).map((r) => ({ playerId: r.player_id, slot: r.slot })),
-    bench: rows.filter((r) => r.slot >= 20).map((r) => r.player_id),
+    starters: valid.filter((r) => r.slot < 20).map((r) => ({ playerId: r.player_id, slot: r.slot })),
+    bench: valid.filter((r) => r.slot >= 20).map((r) => r.player_id),
   }
 }
 
