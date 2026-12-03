@@ -3,6 +3,7 @@ import { db, nowIso } from '../db.js'
 import { SEED, SEED_CLUBS, LEAGUES, clubById, leagueById } from './data.js'
 import { autoLineup, fillSlots, FORMATIONS, SQUAD_ROLES, formationSlots, effectiveRating, positionPenalty, availablePlayers } from './positions.js'
 import { generateSeasonFixtures, seasonWindow } from './fixtures.js'
+import { objectiveFor, ordinal } from './board.js'
 
 const SEASON = 2026
 
@@ -72,6 +73,7 @@ export function clubOut(row) {
     trainingFacilities: row.training_facilities,
     scouting: row.scouting,
     objective: row.objective,
+    objectiveTarget: row.objective_target ?? null,
   }
 }
 
@@ -105,15 +107,40 @@ function budgetFor(rep, tier) {
   return Math.round(base * (tier === 2 ? 0.16 : 1))
 }
 
-function objectiveFor(club, leagueClubs) {
-  const sorted = [...leagueClubs].sort((a, b) => b.reputation - a.reputation)
-  const idx = sorted.findIndex((c) => c.id === club.id)
-  const n = sorted.length
-  if (idx === 0 || idx === 1) return 'Win the league title'
-  if (idx <= 3) return 'Qualify for the Champions League'
-  if (idx <= Math.floor(n * 0.5)) return 'Finish in the top half'
-  if (idx >= n - 4) return 'Avoid relegation'
-  return 'Finish in the top ten'
+export function getJobOffers(saveId) {
+  const rows = db.prepare(`SELECT o.*, c.name, c.short, c.color1, c.color2, c.league_id, c.reputation, c.country
+    FROM job_offers o JOIN clubs c ON c.save_id=o.save_id AND c.id=o.club_id
+    WHERE o.save_id=? ORDER BY c.reputation DESC, c.name ASC`).all(saveId)
+  return rows.map((r) => ({
+    clubId: r.club_id, name: r.name, short: r.short, color1: r.color1, color2: r.color2,
+    leagueId: r.league_id, leagueName: leagueById[r.league_id]?.name || r.league_id,
+    country: r.country, reputation: r.reputation,
+    objective: r.objective, target: r.target, reason: r.reason,
+  }))
+}
+
+// Take one of the jobs on offer after a sacking.
+export function acceptJobOffer(saveId, clubId) {
+  const save = getSave(saveId)
+  if (!save) throw new Error('Save not found')
+  if (!save.sacked) throw new Error('You already have a club')
+  const offer = db.prepare('SELECT * FROM job_offers WHERE save_id=? AND club_id=?').get(saveId, clubId)
+  if (!offer) throw new Error('That job is no longer available')
+  const club = getClubRow(saveId, clubId)
+  if (!club) throw new Error('Club not found')
+  db.transaction(() => {
+    db.prepare(`UPDATE saves SET club_id=?, sacked=0, sacked_club=NULL, sacked_season=NULL, sacked_position=NULL, sacked_target=NULL, updated_at=? WHERE id=?`)
+      .run(clubId, nowIso(), saveId)
+    db.prepare('DELETE FROM job_offers WHERE save_id=?').run(saveId)
+  })()
+  ensureLineup(saveId, clubId)
+  const objective = offer.target ? ` The objective for the season is to ${String(offer.objective || 'establish the club').toLowerCase()} — a ${ordinal(offer.target)}-place finish or higher.` : ''
+  addNews(saveId, {
+    date: save.date, type: 'club', clubId,
+    title: `${save.manager_name} appointed at ${club.name}`,
+    body: `The board has appointed ${save.manager_name} as the new manager.${objective}`,
+  })
+  return { ok: true, clubId }
 }
 
 export function initialEuropeEntrants(clubs) {
@@ -142,7 +169,7 @@ export function initialEuropeEntrants(clubs) {
   return { ucl: ucl.slice(0, 16), uel: uel.slice(0, 16), uecl: uecl.slice(0, 16) }
 }
 
-const SAVE_TABLES = ['clubs', 'players', 'stats', 'fixtures', 'live_matches', 'transfers', 'news', 'shortlist', 'scout_reports', 'tactics', 'lineups', 'finances', 'season_history', 'trophies', 'negotiations', 'offers', 'injury_history', 'player_history']
+const SAVE_TABLES = ['clubs', 'players', 'stats', 'fixtures', 'live_matches', 'transfers', 'news', 'shortlist', 'scout_reports', 'tactics', 'lineups', 'finances', 'season_history', 'trophies', 'negotiations', 'offers', 'injury_history', 'player_history', 'job_offers']
 
 export function deleteSaveData(saveId) {
   const tx = db.transaction(() => {
@@ -184,8 +211,8 @@ export function createSave({ userId, clubId, managerName, slot = 1, name }) {
     })
   }
 
-  const insClub = db.prepare(`INSERT INTO clubs (save_id,id,name,short,stadium,capacity,color1,color2,reputation,founded,league_id,country,tier,balance,transfer_budget,wage_budget,board_confidence,facilities,youth_facilities,training_facilities,scouting,objective)
-    VALUES (@save_id,@id,@name,@short,@stadium,@capacity,@color1,@color2,@reputation,@founded,@league_id,@country,@tier,@balance,@transfer_budget,0,@board_confidence,@facilities,@youth_facilities,@training_facilities,@scouting,@objective)`)
+  const insClub = db.prepare(`INSERT INTO clubs (save_id,id,name,short,stadium,capacity,color1,color2,reputation,founded,league_id,country,tier,balance,transfer_budget,wage_budget,board_confidence,facilities,youth_facilities,training_facilities,scouting,objective,objective_target)
+    VALUES (@save_id,@id,@name,@short,@stadium,@capacity,@color1,@color2,@reputation,@founded,@league_id,@country,@tier,@balance,@transfer_budget,0,@board_confidence,@facilities,@youth_facilities,@training_facilities,@scouting,@objective,@objective_target)`)
   const insPlayer = db.prepare(`INSERT INTO players (save_id,id,name,first,last,nationality,position,alt,age,ovr,pot,club_id,wage,value,contract_start,contract_end,foot,height,weight,playstyles,attrs,morale,fitness,form,squad_number,squad_role,release_clause,is_youth,training_focus,generated)
     VALUES (@save_id,@id,@name,@first,@last,@nationality,@position,@alt,@age,@ovr,@pot,@club_id,@wage,@value,@contract_start,@contract_end,@foot,@height,@weight,@playstyles,@attrs,75,100,0,@squad_number,@squad_role,@release_clause,0,@training_focus,@generated)`)
   const insTactic = db.prepare(`INSERT INTO tactics (save_id,club_id,formation,mentality,pressing,def_line,buildup,chance_creation,width,tempo,set_pieces,instructions)
@@ -207,7 +234,7 @@ export function createSave({ userId, clubId, managerName, slot = 1, name }) {
         league_id: c.leagueId, country: c.country, tier: c.tier,
         balance: c.balance, transfer_budget: c.transfer_budget, board_confidence: c.board_confidence,
         facilities: c.facilities, youth_facilities: c.youth_facilities, training_facilities: c.training_facilities,
-        scouting: c.scouting, objective: obj,
+        scouting: c.scouting, objective: obj.label, objective_target: obj.target,
       })
       insTactic.run(id, c.id, c.reputation >= 8 ? '4-3-3' : c.reputation >= 6 ? '4-2-3-1' : '4-4-2', '{}')
     }
@@ -249,10 +276,11 @@ export function createSave({ userId, clubId, managerName, slot = 1, name }) {
     },
   })
 
+  const appointmentObjective = objectiveFor(seedClub, clubRows.filter((c) => c.leagueId === seedClub.leagueId))
   addNews(id, {
     date: preSeason, type: 'club', clubId,
     title: `${managerName} appointed at ${seedClub.name}`,
-    body: `The board has confirmed ${managerName} as the new manager. The objective for the season is: ${objectiveFor(seedClub, clubRows.filter((c) => c.leagueId === seedClub.leagueId))}.`,
+    body: `The board has confirmed ${managerName} as the new manager. The objective for the season is to ${appointmentObjective.label.toLowerCase()} — a ${ordinal(appointmentObjective.target)}-place finish or higher.`,
   })
   addNews(id, {
     date: preSeason, type: 'world', clubId: null,
