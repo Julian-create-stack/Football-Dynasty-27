@@ -110,6 +110,57 @@ export const FORMATIONS = {
       { pos: 'ST', x: 38, y: 20 }, { pos: 'ST', x: 62, y: 20 },
     ],
   },
+  '4-3-3 attack': {
+    label: '4-3-3 attack',
+    style: 'High press, front three',
+    slots: [
+      { pos: 'GK', x: 50, y: 91 },
+      { pos: 'LB', x: 13, y: 73 }, { pos: 'CB', x: 37, y: 77 }, { pos: 'CB', x: 63, y: 77 }, { pos: 'RB', x: 87, y: 73 },
+      { pos: 'CM', x: 30, y: 53 }, { pos: 'CAM', x: 50, y: 42 }, { pos: 'CM', x: 70, y: 53 },
+      { pos: 'LW', x: 15, y: 24 }, { pos: 'ST', x: 50, y: 18 }, { pos: 'RW', x: 85, y: 24 },
+    ],
+  },
+  '4-2-2-2': {
+    label: '4-2-2-2',
+    style: 'Two banks, two strikers',
+    slots: [
+      { pos: 'GK', x: 50, y: 91 },
+      { pos: 'LB', x: 13, y: 73 }, { pos: 'CB', x: 37, y: 77 }, { pos: 'CB', x: 63, y: 77 }, { pos: 'RB', x: 87, y: 73 },
+      { pos: 'CDM', x: 35, y: 57 }, { pos: 'CDM', x: 65, y: 57 },
+      { pos: 'CAM', x: 30, y: 40 }, { pos: 'CAM', x: 70, y: 40 },
+      { pos: 'ST', x: 38, y: 20 }, { pos: 'ST', x: 62, y: 20 },
+    ],
+  },
+  '4-5-1': {
+    label: '4-5-1',
+    style: 'Midfield five, lone striker',
+    slots: [
+      { pos: 'GK', x: 50, y: 91 },
+      { pos: 'LB', x: 13, y: 73 }, { pos: 'CB', x: 37, y: 77 }, { pos: 'CB', x: 63, y: 77 }, { pos: 'RB', x: 87, y: 73 },
+      { pos: 'LM', x: 13, y: 50 }, { pos: 'CM', x: 33, y: 53 }, { pos: 'CDM', x: 50, y: 57 }, { pos: 'CM', x: 67, y: 53 }, { pos: 'RM', x: 87, y: 50 },
+      { pos: 'ST', x: 50, y: 20 },
+    ],
+  },
+  '3-4-3': {
+    label: '3-4-3',
+    style: 'Front three, high line',
+    slots: [
+      { pos: 'GK', x: 50, y: 91 },
+      { pos: 'CB', x: 28, y: 77 }, { pos: 'CB', x: 50, y: 79 }, { pos: 'CB', x: 72, y: 77 },
+      { pos: 'LM', x: 13, y: 52 }, { pos: 'CM', x: 37, y: 54 }, { pos: 'CM', x: 63, y: 54 }, { pos: 'RM', x: 87, y: 52 },
+      { pos: 'LW', x: 20, y: 24 }, { pos: 'ST', x: 50, y: 20 }, { pos: 'RW', x: 80, y: 24 },
+    ],
+  },
+  '5-4-1': {
+    label: '5-4-1',
+    style: 'Deep block, counter',
+    slots: [
+      { pos: 'GK', x: 50, y: 91 },
+      { pos: 'LWB', x: 8, y: 69 }, { pos: 'CB', x: 28, y: 79 }, { pos: 'CB', x: 50, y: 81 }, { pos: 'CB', x: 72, y: 79 }, { pos: 'RWB', x: 92, y: 69 },
+      { pos: 'LM', x: 20, y: 50 }, { pos: 'CM', x: 40, y: 53 }, { pos: 'CM', x: 60, y: 53 }, { pos: 'RM', x: 80, y: 50 },
+      { pos: 'ST', x: 50, y: 22 },
+    ],
+  },
 }
 
 export const SQUAD_ROLES = ['Star Player', 'Important Player', 'First Team', 'Rotation', 'Squad Player', 'Prospect']

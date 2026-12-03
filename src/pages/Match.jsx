@@ -259,7 +259,7 @@ export default function Match() {
                 </div>
                 <Field label="Formation">
                   <Select value={me.formation} onChange={(e) => changeFormation(e.target.value)}>
-                    {['4-3-3', '4-2-3-1', '4-4-2', '3-5-2', '5-3-2', '4-1-2-1-2'].map((f) => <option key={f}>{f}</option>)}
+                    {['4-3-3', '4-3-3 attack', '4-2-3-1', '4-2-2-2', '4-4-2', '4-5-1', '4-1-2-1-2', '3-5-2', '3-4-3', '5-3-2', '5-4-1'].map((f) => <option key={f}>{f}</option>)}
                   </Select>
                 </Field>
               </div>

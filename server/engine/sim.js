@@ -477,7 +477,12 @@ export function applyResult(saveId, fixture, state) {
   const awayScore = state.away.score
   const poss = state.home.stats.poss
   const lineups = { home: participantList(state, 'home'), away: participantList(state, 'away') }
-  const stats = { home: state.home.stats, away: state.away.stats, possession: [poss, 100 - poss], lineups }
+  // Unused substitutes: kept so the report can show the bench alongside the XI.
+  const benchOf = (side) => state[side].bench.map((id) => {
+    const p = state[side].squad[id]
+    return p ? { id: p.id, name: p.name, position: p.position, number: p.squadNumber, ovr: p.ovr } : null
+  }).filter(Boolean)
+  const stats = { home: state.home.stats, away: state.away.stats, possession: [poss, 100 - poss], lineups, bench: { home: benchOf('home'), away: benchOf('away') } }
   db.prepare('UPDATE fixtures SET played=1, home_goals=?, away_goals=?, events=?, stats=?, attendance=? WHERE save_id=? AND id=?')
     .run(homeScore, awayScore, JSON.stringify(state.events), JSON.stringify(stats), state.attendance || 0, saveId, fixture.id)
 

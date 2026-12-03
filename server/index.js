@@ -123,7 +123,7 @@ function positionRow(saveId, save) {
 api.get('/game', withSave((req, res, save) => {
   const club = getClubRow(save.id, save.club_id)
   const { table, row } = positionRow(save.id, save)
-  const all = getClubFixtures(save.id, save.club_id, { season: save.season })
+  const all = getClubFixtures(save.id, save.club_id, { season: save.season, limit: null })
   const played = all.filter((f) => f.played)
   const upcoming = all.filter((f) => !f.played)
   const today = all.find((f) => !f.played && f.date === save.date)
@@ -158,7 +158,7 @@ api.get('/game', withSave((req, res, save) => {
     squadMorale: morale,
     wageBill,
     injuries: injuries.map((p) => ({ id: p.id, name: p.name, position: p.position, type: p.injuryType, until: p.injuredUntil, ovr: p.ovr })),
-    recentResults: clubFixturesDto(save.id, save.club_id, { season: save.season, played: 1 }).slice(-6).reverse(),
+    recentResults: clubFixturesDto(save.id, save.club_id, { season: save.season, played: 1, limit: null }).slice(-6).reverse(),
     upcoming: clubFixturesDto(save.id, save.club_id, { season: save.season, played: 0, limit: 6 }),
     nextMatch,
     news,
@@ -361,6 +361,7 @@ function playerQuery(save, params, { forScouting = false } = {}) {
     players: rows.map((r) => ({
       ...playerOut(r),
       clubName: r.club_name, clubShort: r.club_short, leagueId: r.league_id,
+      leagueName: COMPETITION_NAMES[r.league_id] || r.league_id,
       apps: r.apps, goals: r.goals, assists: r.assists, minutes: r.minutes,
       avgRating: r.apps ? Math.round(r.avg_rating * 10) / 10 : 0,
       movedThisWindow: movedThisWindow.has(r.id),

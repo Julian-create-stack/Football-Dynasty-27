@@ -370,6 +370,25 @@ export function rolloverSeason(saveId) {
     }
   }
 
+  // Board review: judge the manager's finish against the club's expectations.
+  const userFinal = finalPos[save.club_id]
+  if (userFinal) {
+    const uc = getClubRow(saveId, save.club_id)
+    const pos = userFinal.position
+    const size = userFinal.size
+    const rep = uc?.reputation ?? 5
+    const expected = rep >= 8 ? 4 : rep >= 6.5 ? 8 : rep >= 5 ? Math.ceil(size * 0.6) : Math.max(1, size - 3)
+    const posLabel = `${pos}${['th', 'st', 'nd', 'rd'][(pos % 10 > 3 || Math.floor(pos % 100 / 10) === 1) ? 0 : pos % 10]}`
+    let delta = 0
+    let verdict = ''
+    if (pos <= Math.max(1, expected - 2)) { delta = 6; verdict = `The board is delighted — finishing ${posLabel} comfortably beat expectations.` }
+    else if (pos <= expected) { delta = 3; verdict = `The board is satisfied with a ${posLabel}-place finish.` }
+    else if (pos <= expected + 4) { delta = -3; verdict = `The board expected better than ${posLabel} this season.` }
+    else { delta = -12; verdict = `The board is furious with a ${posLabel}-place finish, far below expectations.` }
+    db.prepare('UPDATE clubs SET board_confidence=MAX(5,MIN(100,board_confidence+?)) WHERE save_id=? AND id=?').run(delta, saveId, save.club_id)
+    addNews(saveId, { date, type: 'board', clubId: save.club_id, title: 'End-of-season board review', body: verdict })
+  }
+
   // renewals for AI clubs, then expire contracts
   aiRenewals(saveId, season, date)
   db.prepare(`UPDATE players SET club_id=NULL, squad_role='Free Agent', contract_end=? WHERE save_id=? AND contract_end<=? AND is_youth=0 AND club_id IS NOT NULL AND club_id!=?`)

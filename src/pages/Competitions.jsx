@@ -11,11 +11,16 @@ import { flagEmoji } from '../lib/nations.js'
 
 const NOT_STARTED = 'Competition Fixtures and Stats will be released later'
 
-const ZONE = (pos, size) => {
+const ZONE = (pos, size, tier) => {
+  if (tier === 2) {
+    if (pos <= 2) return 'bg-emerald-400/80'
+    if (pos <= 6) return 'bg-emerald-400/35'
+    return 'bg-white/10'
+  }
   if (pos <= 4) return 'bg-[#3d7bff]/70'
   if (pos <= 6) return 'bg-emerald-400/70'
   if (pos <= 7) return 'bg-cyan-400/60'
-  if (pos > size - 3) return 'bg-rose-500/70'
+  if (pos > size - (size >= 20 ? 3 : 2)) return 'bg-rose-500/70'
   return 'bg-white/10'
 }
 
@@ -46,9 +51,11 @@ export default function Competitions() {
 
   const comps = data.competitions || []
   const leagues = comps.filter((c) => c.kind === 'league' && c.tier === 1)
+  const leagues2 = comps.filter((c) => c.kind === 'league' && c.tier === 2)
   const cups = comps.filter((c) => c.kind === 'cup')
   const europe = comps.filter((c) => c.kind === 'europe')
   const size = data.table?.length || 20
+  const selectedTier = comps.find((c) => c.id === comp)?.tier || 1
   const userClubId = game?.club?.id
 
   return (
@@ -60,13 +67,14 @@ export default function Competitions() {
         </div>
         <Select className="!w-auto min-w-[240px]" value={comp} onChange={(e) => setComp(e.target.value)}>
           <optgroup label="Leagues">{leagues.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>
+          <optgroup label="Second divisions">{leagues2.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>
           <optgroup label="Domestic cups">{cups.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>
           <optgroup label="Europe">{europe.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</optgroup>
         </Select>
       </div>
 
       <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
-        {[...leagues, ...cups.slice(0, 2), ...europe.slice(0, 1)].map((c) => (
+        {[...leagues, ...leagues2, ...cups.slice(0, 2), ...europe.slice(0, 1)].map((c) => (
           <button key={c.id} onClick={() => setComp(c.id)}
             className={clsx('whitespace-nowrap rounded-xl border px-3 py-1.5 text-[11.5px] font-semibold transition',
               comp === c.id ? 'border-electric/50 bg-electric/12 text-white' : 'border-white/[0.07] bg-white/[0.02] text-white/40 hover:text-white/70')}>
@@ -86,9 +94,18 @@ export default function Competitions() {
                   <Chip>{data.fixtures.filter((f) => f.played).length} played</Chip>
                 </div>
                 <div className="flex items-center gap-2 text-[9.5px] text-white/30">
-                  <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-[#3d7bff]" /> UCL</span>
-                  <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> UEL</span>
-                  <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> Relegation</span>
+                  {selectedTier === 2 ? (
+                    <>
+                      <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Promotion</span>
+                      <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400/40" /> Play-offs</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-[#3d7bff]" /> UCL</span>
+                      <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> UEL</span>
+                      <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> Relegation</span>
+                    </>
+                  )}
                 </div>
               </div>
               <div className="overflow-x-auto">
@@ -99,7 +116,7 @@ export default function Competitions() {
                       <tr key={r.clubId} className={r.clubId === userClubId ? '!bg-electric/10' : ''} onClick={() => navigate('/players?club=')}>
                         <td>
                           <div className="flex items-center gap-2">
-                            <span className={clsx('h-4 w-1 rounded-full', ZONE(r.position, size))} />
+                            <span className={clsx('h-4 w-1 rounded-full', ZONE(r.position, size, selectedTier))} />
                             <span className="w-4 text-[11px] text-white/45">{r.position}</span>
                           </div>
                         </td>
