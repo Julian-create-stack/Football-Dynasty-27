@@ -5,7 +5,27 @@ import ClubBadge from './ClubBadge.jsx'
 import { Chip, Empty, Panel, SectionHead } from './ui.jsx'
 import { dateLong, ratingTone } from '../lib/format.js'
 
-function TeamSheet({ title, short, color1, color2, players, isUser, subs, score }) {
+function SheetRow({ p, muted }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/[0.03]">
+      <span className="w-6 text-right text-[10px] text-white/25">{p.number}</span>
+      <span className="w-7 text-[9px] text-white/35">{p.position}</span>
+      <span className={clsx('min-w-0 flex-1 truncate text-[11.5px]', muted ? 'text-white/50' : 'text-white/75')}>
+        {p.name}
+        {p.goals > 0 && <span className="ml-1 text-[9.5px] font-bold text-[#c8ff4d]">{'\u26bd'.repeat(Math.min(3, p.goals))}</span>}
+        {p.assists > 0 && <span className="ml-1 text-[9px] font-semibold text-[#9fc0ff]">A{p.assists > 1 ? p.assists : ''}</span>}
+        {p.red > 0 && <span className="ml-1 rounded bg-rose-500/25 px-1 text-[8px] font-bold text-rose-200">OFF</span>}
+        {p.yellow > 0 && p.red === 0 && <span className="ml-1 inline-block h-2 w-1.5 rounded-sm bg-amber-400 align-middle" />}
+      </span>
+      <span className="w-8 text-right text-[9.5px] text-white/30">{p.minutes != null ? `${p.minutes}'` : ''}</span>
+      <span className={clsx('w-7 text-right text-[11px] font-semibold', ratingTone(p.rating))}>{p.rating != null ? p.rating.toFixed(1) : '—'}</span>
+    </div>
+  )
+}
+
+function TeamSheet({ title, short, color1, color2, players, isUser, subs, score, bench = [] }) {
+  const starters = players.filter((p) => p.started !== false)
+  const cameOn = players.filter((p) => p.started === false)
   return (
     <Panel className={clsx('overflow-hidden', isUser && 'ring-1 ring-electric/30')}>
       <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
@@ -16,23 +36,22 @@ function TeamSheet({ title, short, color1, color2, players, isUser, subs, score 
         </div>
         <span className="display text-[18px] text-white/85">{score}</span>
       </div>
-      <div className="scroll-thin max-h-[420px] overflow-y-auto p-2">
-        {players.map((p) => (
-          <div key={p.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/[0.03]">
-            <span className="w-6 text-right text-[10px] text-white/25">{p.number}</span>
-            <span className="w-7 text-[9px] text-white/35">{p.position}</span>
-            <span className="min-w-0 flex-1 truncate text-[11.5px] text-white/75">
-              {p.name}
-              {p.goals > 0 && <span className="ml-1 text-[9.5px] font-bold text-[#c8ff4d]">{'\u26bd'.repeat(Math.min(3, p.goals))}</span>}
-              {p.assists > 0 && <span className="ml-1 text-[9px] font-semibold text-[#9fc0ff]">A{p.assists > 1 ? p.assists : ''}</span>}
-              {p.red > 0 && <span className="ml-1 rounded bg-rose-500/25 px-1 text-[8px] font-bold text-rose-200">OFF</span>}
-              {p.yellow > 0 && p.red === 0 && <span className="ml-1 inline-block h-2 w-1.5 rounded-sm bg-amber-400 align-middle" />}
-            </span>
-            <span className="w-8 text-right text-[9.5px] text-white/30">{p.minutes}'</span>
-            <span className={clsx('w-7 text-right text-[11px] font-semibold', ratingTone(p.rating))}>{p.rating?.toFixed(1)}</span>
+      <div className="scroll-thin max-h-[460px] overflow-y-auto p-2">
+        <div className="kicker mb-1 px-2 !text-[8.5px]">Starting XI</div>
+        {starters.map((p) => <SheetRow key={p.id} p={p} />)}
+        {!starters.length && <div className="px-2 py-6 text-center text-[11px] text-white/30">No player data recorded.</div>}
+        {cameOn.length > 0 && (
+          <div className="mt-2 border-t border-white/[0.06] pt-2">
+            <div className="kicker mb-1 px-2 !text-[8.5px]">Bench · came on</div>
+            {cameOn.map((p) => <SheetRow key={p.id} p={p} />)}
           </div>
-        ))}
-        {!players.length && <div className="px-2 py-6 text-center text-[11px] text-white/30">No player data recorded.</div>}
+        )}
+        {bench.length > 0 && (
+          <div className="mt-2 border-t border-white/[0.06] pt-2">
+            <div className="kicker mb-1 px-2 !text-[8.5px]">Bench · unused</div>
+            {bench.map((p) => <SheetRow key={p.id} p={{ ...p, minutes: null, rating: null }} muted />)}
+          </div>
+        )}
         {subs.length > 0 && (
           <div className="mt-2 border-t border-white/[0.06] px-2 pt-2">
             <div className="kicker mb-1 !text-[8.5px]">Substitutions</div>
@@ -140,9 +159,9 @@ export default function MatchReportPanel({ fixture, events = [], stats = {}, use
       {hasLineups ? (
         <div className="grid gap-4 lg:grid-cols-2">
           <TeamSheet title={fixture.home_name} short={fixture.home_short} color1={fixture.home_color} color2={fixture.home_color2}
-            players={lineups.home} subs={subs('home')} score={fixture.home_goals} isUser={fixture.home_id === userClubId} />
+            players={lineups.home} bench={stats.bench?.home || []} subs={subs('home')} score={fixture.home_goals} isUser={fixture.home_id === userClubId} />
           <TeamSheet title={fixture.away_name} short={fixture.away_short} color1={fixture.away_color} color2={fixture.away_color2}
-            players={lineups.away} subs={subs('away')} score={fixture.away_goals} isUser={fixture.away_id === userClubId} />
+            players={lineups.away} bench={stats.bench?.away || []} subs={subs('away')} score={fixture.away_goals} isUser={fixture.away_id === userClubId} />
         </div>
       ) : (
         <Panel>

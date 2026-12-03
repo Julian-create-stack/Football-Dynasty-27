@@ -290,10 +290,30 @@ CREATE TABLE IF NOT EXISTS offers (
   status TEXT DEFAULT 'pending',
   created_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS job_offers (
+  save_id TEXT NOT NULL,
+  club_id TEXT NOT NULL,
+  objective TEXT,
+  target INTEGER,
+  reason TEXT,
+  created_at TEXT,
+  PRIMARY KEY (save_id, club_id)
+);
 `)
 
 // Older careers predate goalkeeper saves being tracked, so add the column on the fly.
-const statColumns = db.prepare('PRAGMA table_info(stats)').all().map((c) => c.name)
-if (!statColumns.includes('saves')) db.exec('ALTER TABLE stats ADD COLUMN saves INTEGER DEFAULT 0')
+function ensureColumn(table, column, ddl) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name)
+  if (!columns.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`)
+}
+ensureColumn('stats', 'saves', 'saves INTEGER DEFAULT 0')
+// Board objectives and the sacking/job-hunt state arrived with the career phase.
+ensureColumn('clubs', 'objective_target', 'objective_target INTEGER')
+ensureColumn('saves', 'sacked', 'sacked INTEGER DEFAULT 0')
+ensureColumn('saves', 'sacked_club', 'sacked_club TEXT')
+ensureColumn('saves', 'sacked_season', 'sacked_season INTEGER')
+ensureColumn('saves', 'sacked_position', 'sacked_position INTEGER')
+ensureColumn('saves', 'sacked_target', 'sacked_target INTEGER')
 
 export const nowIso = () => new Date().toISOString()

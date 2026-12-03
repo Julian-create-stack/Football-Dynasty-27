@@ -150,3 +150,39 @@ test('stale line-up rows left by an older save are pruned on read', () => {
   const remaining = db.prepare('SELECT player_id FROM lineups WHERE save_id=? AND club_id=?').all(SAVE, 'E')
   assert.deepEqual(remaining.map((r) => r.player_id), [30])
 })
+
+test('board targets follow a club\'s standing in the league', async () => {
+  const { objectiveFor } = await import('../server/engine/board.js')
+  const clubs = Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, reputation: 10 - i * 0.4 }))
+  assert.equal(objectiveFor(clubs[0], clubs).target, 1)
+  assert.equal(objectiveFor(clubs[3], clubs).target, 5)
+  assert.equal(objectiveFor(clubs[7], clubs).target, 10)
+  assert.equal(objectiveFor(clubs[19], clubs).target, 17)
+})
+
+test('a big club that misses its board objective is sacked', async () => {
+  const { evaluateSeason } = await import('../server/engine/board.js')
+  const city = { name: 'Manchester City', reputation: 9, objective_target: 5 }
+  assert.equal(evaluateSeason({ club: city, position: 4, size: 20 }).sacked, false)
+  assert.equal(evaluateSeason({ club: city, position: 6, size: 20 }).sacked, true)
+  const villa = { name: 'Aston Villa', reputation: 7, objective_target: 10 }
+  assert.equal(evaluateSeason({ club: villa, position: 10, size: 20 }).sacked, false)
+  assert.equal(evaluateSeason({ club: villa, position: 11, size: 20 }).sacked, true)
+})
+
+test('a small club survives a bad finish only while it improves', async () => {
+  const { evaluateSeason } = await import('../server/engine/board.js')
+  const club = { name: 'Coventry', reputation: 4, objective_target: 15 }
+  assert.equal(evaluateSeason({ club, position: 17, size: 20, previousPosition: 19 }).sacked, false)
+  assert.equal(evaluateSeason({ club, position: 17, size: 20, previousPosition: 16 }).sacked, true)
+  assert.equal(evaluateSeason({ club, position: 20, size: 20, previousPosition: 18 }).sacked, true)
+})
+
+test('job offers come from clubs below the job that was lost', async () => {
+  const { pickJobOffers } = await import('../server/engine/board.js')
+  const clubs = Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, league_id: `l${i % 4}`, reputation: 10 - i * 0.4 }))
+  const old = clubs[0]
+  const offers = pickJobOffers(clubs, old)
+  assert.equal(offers.length, 3)
+  assert.ok(offers.every((o) => o.id !== old.id && o.reputation <= 9))
+})

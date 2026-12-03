@@ -9,6 +9,7 @@ import { aiTransferTick, generateIncomingOffers, aiRenewals, isWindowOpen, marke
 import { youthIntake, generateYouthPlayer } from './youth.js'
 import { autoLineup, POSITION_GROUP } from './positions.js'
 import { PAIR_TIER2, LEAGUES } from './data.js'
+import { evaluateSeason, objectiveFor, ordinal, pickJobOffers } from './board.js'
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const DOW = (d) => new Date(d + 'T00:00:00Z').getUTCDay()
@@ -370,6 +371,39 @@ export function rolloverSeason(saveId) {
     }
   }
 
+  // Board review: judge the manager's finish against the board's objective.
+  // Missing it can cost the manager his job, which opens the job market.
+  const userFinal = finalPos[save.club_id]
+  if (userFinal) {
+    const uc = getClubRow(saveId, save.club_id)
+    const previous = db.prepare('SELECT user_position FROM season_history WHERE save_id=? AND season=? AND competition=?')
+      .get(saveId, season - 1, userFinal.league)
+    const review = evaluateSeason({
+      club: uc, position: userFinal.position, size: userFinal.size,
+      previousPosition: previous?.user_position ?? null,
+    })
+    db.prepare('UPDATE clubs SET board_confidence=MAX(5,MIN(100,board_confidence+?)) WHERE save_id=? AND id=?')
+      .run(review.delta, saveId, save.club_id)
+    if (!review.sacked) {
+      addNews(saveId, { date, type: 'board', clubId: save.club_id, title: review.headline, body: review.body })
+    } else {
+      const allClubs = db.prepare('SELECT * FROM clubs WHERE save_id=?').all(saveId)
+      const offers = pickJobOffers(allClubs, uc)
+      const insOffer = db.prepare('INSERT OR REPLACE INTO job_offers (save_id,club_id,objective,target,reason,created_at) VALUES (?,?,?,?,?,?)')
+      for (const offer of offers) {
+        const obj = objectiveFor(offer, allClubs.filter((c) => c.league_id === offer.league_id))
+        insOffer.run(saveId, offer.id, obj.label, obj.target, `The board wants a ${ordinal(obj.target)}-place finish or higher.`, date)
+      }
+      db.prepare('UPDATE saves SET club_id=?, sacked=1, sacked_club=?, sacked_season=?, sacked_position=?, sacked_target=? WHERE id=?')
+        .run('', uc.id, season, userFinal.position, review.target, saveId)
+      save.club_id = ''
+      addNews(saveId, {
+        date, type: 'board', clubId: null, title: review.headline,
+        body: `${review.body}${offers.length ? ` Job offers are on the table from ${offers.map((o) => o.name).join(', ')}.` : ' No club has come calling yet.'}`,
+      })
+    }
+  }
+
   // renewals for AI clubs, then expire contracts
   aiRenewals(saveId, season, date)
   db.prepare(`UPDATE players SET club_id=NULL, squad_role='Free Agent', contract_end=? WHERE save_id=? AND contract_end<=? AND is_youth=0 AND club_id IS NOT NULL AND club_id!=?`)
@@ -411,7 +445,7 @@ export function rolloverSeason(saveId) {
 
   // prize money and budgets
   const clubs = db.prepare('SELECT * FROM clubs WHERE save_id=?').all(saveId)
-  const updBudget = db.prepare('UPDATE clubs SET balance=?, transfer_budget=?, wage_budget=?, board_confidence=?, objective=? WHERE save_id=? AND id=?')
+  const updBudget = db.prepare('UPDATE clubs SET balance=?, transfer_budget=?, wage_budget=?, board_confidence=?, objective=?, objective_target=? WHERE save_id=? AND id=?')
   const txb = db.transaction(() => {
     for (const c of clubs) {
       const fp = finalPos[c.id]
@@ -423,10 +457,9 @@ export function rolloverSeason(saveId) {
       const balance = c.balance + prize
       const budget = Math.max(isTop ? 4e6 : 1e6, Math.round(balance * 0.4))
       const wageBill = db.prepare('SELECT SUM(wage) as t FROM players WHERE save_id=? AND club_id=?').get(saveId, c.id).t || 0
-      const leagueClubs = clubs.filter((x) => x.league_id === c.league_id).sort((a, b) => b.reputation - a.reputation)
-      const idx = leagueClubs.findIndex((x) => x.id === c.id)
-      const obj = idx <= 1 ? 'Win the league title' : idx <= 3 ? 'Qualify for the Champions League' : idx <= Math.floor(leagueClubs.length * 0.5) ? 'Finish in the top half' : idx >= leagueClubs.length - 4 ? 'Avoid relegation' : 'Finish in the top ten'
-      updBudget.run(balance, budget, Math.round(wageBill * 1.35), clamp(c.board_confidence, 20, 90), obj, saveId, c.id)
+      const leagueClubs = clubs.filter((x) => x.league_id === c.league_id)
+      const obj = objectiveFor(c, leagueClubs)
+      updBudget.run(balance, budget, Math.round(wageBill * 1.35), clamp(c.board_confidence, 20, 90), obj.label, obj.target, saveId, c.id)
       db.prepare('INSERT INTO finances (save_id,club_id,date,season,type,description,amount) VALUES (?,?,?,?,?,?,?)')
         .run(saveId, c.id, date, season, 'Prize Money', 'End of season prize money', prize)
     }
@@ -463,13 +496,21 @@ export function rolloverSeason(saveId) {
     .run(newSeason, preSeason, window.start, window.seasonEnd, new Date().toISOString(), saveId)
 
   const user = getClubRow(saveId, save.club_id)
-  addNews(saveId, {
-    date: preSeason, type: 'season', clubId: save.club_id,
-    title: `Season ${newSeason}/${String(newSeason + 1).slice(2)} begins`,
-    body: `Pre-season is under way. ${user?.name} will compete in the ${COMPETITION_NAMES[user?.league_id] || 'league'} this season.`,
-  })
-  if (userRelegated.length) addNews(saveId, { date: preSeason, type: 'board', clubId: save.club_id, title: 'Relegated', body: `${user?.name} were relegated from the ${userRelegated[0]}. The board expects an immediate promotion challenge.` })
-  if (userPromoted.length) addNews(saveId, { date: preSeason, type: 'board', clubId: save.club_id, title: 'Promoted', body: `${user?.name} have been promoted to the ${userPromoted[0]}.` })
+  const seasonTitle = `Season ${newSeason}/${String(newSeason + 1).slice(2)} begins`
+  if (user) {
+    const objective = `${user.objective || 'Establish the club'}${user.objective_target ? ` — a ${ordinal(user.objective_target)}-place finish or higher` : ''}`
+    addNews(saveId, {
+      date: preSeason, type: 'season', clubId: user.id, title: seasonTitle,
+      body: `Pre-season is under way. ${user.name} will compete in the ${COMPETITION_NAMES[user.league_id] || 'league'} this season. Board objective: ${objective}.`,
+    })
+    if (userRelegated.length) addNews(saveId, { date: preSeason, type: 'board', clubId: user.id, title: 'Relegated', body: `${user.name} were relegated from the ${userRelegated[0]}. The board expects an immediate promotion challenge.` })
+    if (userPromoted.length) addNews(saveId, { date: preSeason, type: 'board', clubId: user.id, title: 'Promoted', body: `${user.name} have been promoted to the ${userPromoted[0]}.` })
+  } else {
+    addNews(saveId, {
+      date: preSeason, type: 'season', clubId: null, title: seasonTitle,
+      body: 'Pre-season is under way. You are without a club — review the job offers on the dashboard and get back into management.',
+    })
+  }
 
   return { season: newSeason, date: preSeason }
 }

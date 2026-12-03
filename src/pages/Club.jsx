@@ -62,7 +62,10 @@ export default function Club() {
             <Gauge value={board.confidence} label="Board" tone="#5b8cff" size={84} />
             <div className="hidden sm:block">
               <div className="kicker mb-1">Objective</div>
-              <div className="max-w-[180px] text-[12px] text-white/70">{board.objective}</div>
+              <div className="max-w-[180px] text-[12px] text-white/70">
+                {board.objective}
+                {board.target ? <span className="text-white/40"> · {ordinal(board.target)} or higher</span> : null}
+              </div>
             </div>
           </div>
         </div>

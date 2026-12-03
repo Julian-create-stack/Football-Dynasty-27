@@ -16,6 +16,11 @@ const LEAGUES = [
   { id: 'bundesliga', label: 'Bundesliga' },
   { id: 'serie-a', label: 'Serie A' },
   { id: 'ligue-1', label: 'Ligue 1' },
+  { id: 'championship', label: 'EFL Championship' },
+  { id: 'la-liga-2', label: 'LaLiga Hypermotion' },
+  { id: 'bundesliga-2', label: '2. Bundesliga' },
+  { id: 'serie-b', label: 'Serie B' },
+  { id: 'ligue-2', label: 'Ligue 2' },
 ]
 const POSITIONS = ['all', 'GK', 'CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'CF', 'ST']
 const SORTS = [
@@ -183,7 +188,7 @@ export default function Players() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Player</th><th>Club</th><th>Age</th><th>Nat</th><th>Pos</th>
+                  <th>Player</th><th>Club</th><th>League</th><th>Age</th><th>Nat</th><th>Pos</th>
                   {SORTS.slice(0, 3).map((s) => <th key={s.key} onClick={() => toggleSort(s.key)}><span className="inline-flex cursor-pointer items-center gap-1">{s.label} <ArrowUpDown size={9} className={sort.key === s.key ? 'text-[#9fc0ff]' : 'opacity-30'} /></span></th>)}
                   <th>Wage</th>
                   {['apps', 'goals', 'assists', 'rating'].map((k) => {
@@ -209,6 +214,7 @@ export default function Players() {
                         <span className="max-w-[130px] truncate text-[11.5px] text-white/55">{p.clubName || 'Free agent'}</span>
                       </div>
                     </td>
+                    <td><span className="text-[10.5px] text-white/45">{p.leagueName || '—'}</span></td>
                     <td>{p.age}</td>
                     <td><span className="text-[10.5px] text-white/45">{p.nationality}</span></td>
                     <td><Pos pos={p.position} /></td>

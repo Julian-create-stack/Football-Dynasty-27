@@ -5,7 +5,7 @@ import { db, nowIso } from './db.js'
 import {
   createSave, deleteSaveData, getSave, getClub, getClubRow, getSquad, getPlayer, getPlayerRow, getTable,
   getClubFixtures, getFixture, getNews, getTactics, saveTactics, getLineup, saveLineup,
-  addNews, playerOut, clubOut, getPlayerStats, SEASON,
+  addNews, playerOut, clubOut, getPlayerStats, getJobOffers, acceptJobOffer, SEASON,
 } from './engine/world.js'
 import { advance, simulateUserFixture, settleMatchday, nextUserFixture, rolloverSeason } from './engine/advance.js'
 import { startLiveMatch, tickLiveMatch, publicState, makeSub, simulateFixture, tickMatch, applyResult } from './engine/sim.js'
@@ -78,6 +78,12 @@ api.post('/career', (req, res) => {
   res.json({ saveId })
 })
 
+api.post('/career/job-offer', withSave((req, res, save) => {
+  const { clubId } = req.body || {}
+  if (!clubId) return res.status(400).json({ error: 'Choose a club to join' })
+  res.json(acceptJobOffer(save.id, clubId))
+}, { allowNoClub: true }))
+
 api.delete('/saves/:id', (req, res) => {
   const s = db.prepare('SELECT id FROM saves WHERE id=? AND user_id=?').get(req.params.id, req.userId)
   if (!s) return res.status(404).json({ error: 'Not found' })
@@ -85,12 +91,20 @@ api.delete('/saves/:id', (req, res) => {
   res.json({ ok: true })
 })
 
-function withSave(handler) {
+function withSave(handler, { allowNoClub = false } = {}) {
   return (req, res) => {
     const saveId = req.header('x-save-id') || req.query.saveId
     const save = saveId ? db.prepare('SELECT * FROM saves WHERE id=? AND user_id=?').get(saveId, req.userId) : null
     if (!save) return res.status(401).json({ error: 'No active career' })
+    if (!save.club_id && !allowNoClub) return res.status(409).json({ error: 'You are currently without a club' })
     try { handler(req, res, save) } catch (e) { console.error(e); res.status(500).json({ error: e.message }) }
+  }
+}
+
+function saveDto(save) {
+  return {
+    id: save.id, managerName: save.manager_name, season: save.season, date: save.date,
+    seasonStart: save.season_start, seasonEnd: save.season_end, slot: save.slot, name: save.name,
   }
 }
 
@@ -121,9 +135,25 @@ function positionRow(saveId, save) {
 }
 
 api.get('/game', withSave((req, res, save) => {
+  if (!save.club_id) {
+    const oldClub = save.sacked_club ? getClubRow(save.id, save.sacked_club) : null
+    return res.json({
+      save: saveDto(save),
+      club: null,
+      sacked: true,
+      sacking: {
+        clubName: oldClub?.name || null, clubShort: oldClub?.short || null,
+        color1: oldClub?.color1, color2: oldClub?.color2,
+        season: save.sacked_season, position: save.sacked_position, target: save.sacked_target,
+      },
+      jobOffers: getJobOffers(save.id),
+      news: getNews(save.id, null, 12),
+      windowOpen: isWindowOpen(save.date),
+    })
+  }
   const club = getClubRow(save.id, save.club_id)
   const { table, row } = positionRow(save.id, save)
-  const all = getClubFixtures(save.id, save.club_id, { season: save.season })
+  const all = getClubFixtures(save.id, save.club_id, { season: save.season, limit: null })
   const played = all.filter((f) => f.played)
   const upcoming = all.filter((f) => !f.played)
   const today = all.find((f) => !f.played && f.date === save.date)
@@ -158,7 +188,7 @@ api.get('/game', withSave((req, res, save) => {
     squadMorale: morale,
     wageBill,
     injuries: injuries.map((p) => ({ id: p.id, name: p.name, position: p.position, type: p.injuryType, until: p.injuredUntil, ovr: p.ovr })),
-    recentResults: clubFixturesDto(save.id, save.club_id, { season: save.season, played: 1 }).slice(-6).reverse(),
+    recentResults: clubFixturesDto(save.id, save.club_id, { season: save.season, played: 1, limit: null }).slice(-6).reverse(),
     upcoming: clubFixturesDto(save.id, save.club_id, { season: save.season, played: 0, limit: 6 }),
     nextMatch,
     news,
@@ -168,9 +198,10 @@ api.get('/game', withSave((req, res, save) => {
     windowOpen: isWindowOpen(save.date),
     boardConfidence: club.board_confidence,
     objectives: club.objective,
+    objectiveTarget: club.objective_target,
     trophies: db.prepare('SELECT * FROM trophies WHERE save_id=? AND club_id=? ORDER BY season DESC').all(save.id, save.club_id),
   })
-}))
+}, { allowNoClub: true }))
 
 api.post('/advance', withSave((req, res, save) => {
   const { mode = 'next-match', days = 1 } = req.body || {}
@@ -361,6 +392,7 @@ function playerQuery(save, params, { forScouting = false } = {}) {
     players: rows.map((r) => ({
       ...playerOut(r),
       clubName: r.club_name, clubShort: r.club_short, leagueId: r.league_id,
+      leagueName: COMPETITION_NAMES[r.league_id] || r.league_id,
       apps: r.apps, goals: r.goals, assists: r.assists, minutes: r.minutes,
       avgRating: r.apps ? Math.round(r.avg_rating * 10) / 10 : 0,
       movedThisWindow: movedThisWindow.has(r.id),
@@ -636,7 +668,7 @@ api.get('/club', withSave((req, res, save) => {
     club: clubOut(club), squadSize: squad.length, youthSize: youth.length,
     wageBill: squad.reduce((s, p) => s + p.wage, 0), youth,
     finances, income, expense, trophies, history,
-    board: { confidence: club.board_confidence, objective: club.objective, position: row?.position, leagueName: COMPETITION_NAMES[club.league_id] },
+    board: { confidence: club.board_confidence, objective: club.objective, target: club.objective_target, position: row?.position, leagueName: COMPETITION_NAMES[club.league_id] },
     stadium: { name: club.stadium, capacity: club.capacity },
     facilities: { training: club.training_facilities, youth: club.youth_facilities, scouting: club.scouting },
   })

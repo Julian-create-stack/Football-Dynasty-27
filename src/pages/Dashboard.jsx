@@ -207,7 +207,10 @@ export default function Dashboard() {
             <Target size={13} className="mt-0.5 shrink-0 text-[#9fc0ff]" />
             <div>
               <div className="text-[9px] uppercase tracking-[0.14em] text-white/30">Board objective</div>
-              <div className="text-[11.5px] text-white/70">{club.objective || 'Establish the club'}</div>
+              <div className="text-[11.5px] text-white/70">
+                {club.objective || 'Establish the club'}
+                {club.objectiveTarget ? <span className="text-white/40"> · {ordinal(club.objectiveTarget)} or higher</span> : null}
+              </div>
             </div>
           </div>
         </Panel>

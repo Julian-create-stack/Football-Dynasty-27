@@ -8,6 +8,7 @@ import {
 import { useGame } from '../store.jsx'
 import { money, dateLong, ordinal } from '../lib/format.js'
 import ClubBadge from './ClubBadge.jsx'
+import SackedScreen from './SackedScreen.jsx'
 import { Spinner } from './ui.jsx'
 
 const NAV = [
@@ -31,6 +32,7 @@ export default function Shell() {
   if (!saveId) return <Navigate to="/" replace />
   if (loading && !game) return <div className="min-h-screen"><Spinner label="Loading your career" /></div>
   if (!game) return <Navigate to="/" replace />
+  if (game.sacked) return <SackedScreen />
 
   const { club, save, league, position } = game
   const seasonLabel = `${save.season}/${String(save.season + 1).slice(2)}`

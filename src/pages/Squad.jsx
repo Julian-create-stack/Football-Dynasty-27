@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import clsx from 'clsx'
 import {
-  ArrowUpDown, ChevronDown, ClipboardList, Dumbbell, HeartPulse, Info, Loader2, RefreshCw,
+  ArrowUpDown, ChevronDown, ChevronUp, ClipboardList, Dumbbell, HeartPulse, Info, Loader2, RefreshCw,
   Shield, Sparkles, Star, UserPlus, Users, X, Wand2, FileSignature, Eye, BadgeCheck, Repeat,
 } from 'lucide-react'
 import { api } from '../api.js'
@@ -245,6 +245,7 @@ function TacticsTab({ data, reload, notify }) {
   const [tactics, setTactics] = useState(data.tactics)
   const [saving, setSaving] = useState(false)
   const [picker, setPicker] = useState(null) // {slot, slotPos} | {bench:true}
+  const [formOpen, setFormOpen] = useState(false)
   const timer = useRef(null)
   const first = useRef(true)
 
@@ -339,16 +340,26 @@ function TacticsTab({ data, reload, notify }) {
       <div className="space-y-4">
         <Panel className="p-5">
           <SectionHead kicker="Shape" title="Formation" />
-          <div className="mt-3 grid grid-cols-3 gap-1.5">
-            {data.formations.map((f) => (
-              <button key={f.key} onClick={() => changeFormation(f.key)}
-                className={clsx('rounded-lg border px-2 py-2 text-center transition',
-                  tactics.formation === f.key ? 'border-electric/60 bg-electric/10 text-white' : 'border-white/[0.07] bg-white/[0.02] text-white/50 hover:text-white/80')}>
-                <div className="display text-[15px] leading-none">{f.label}</div>
-                <div className="mt-1 text-[8.5px] uppercase tracking-[0.1em] opacity-60">{f.style}</div>
-              </button>
-            ))}
-          </div>
+          <button onClick={() => setFormOpen((v) => !v)}
+            className="mt-3 flex w-full items-center justify-between rounded-xl border border-electric/40 bg-electric/[0.08] px-3.5 py-3 text-left transition hover:border-electric/60">
+            <div>
+              <div className="display text-[18px] leading-none">{formation.label}</div>
+              <div className="mt-1 text-[9px] uppercase tracking-[0.12em] text-white/45">{formation.style}</div>
+            </div>
+            {formOpen ? <ChevronUp size={16} className="text-white/50" /> : <ChevronDown size={16} className="text-white/50" />}
+          </button>
+          {formOpen && (
+            <div className="mt-2 max-h-[280px] space-y-1 overflow-y-auto pr-1 scroll-thin">
+              {data.formations.map((f) => (
+                <button key={f.key} onClick={() => { changeFormation(f.key); setFormOpen(false) }}
+                  className={clsx('flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition',
+                    tactics.formation === f.key ? 'border-electric/60 bg-electric/10 text-white' : 'border-white/[0.07] bg-white/[0.02] text-white/55 hover:border-white/20 hover:text-white/85')}>
+                  <span className="display text-[14px] leading-none">{f.label}</span>
+                  <span className="text-[9px] uppercase tracking-[0.1em] text-white/35">{f.style}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </Panel>
 
         <Panel className="p-5">
