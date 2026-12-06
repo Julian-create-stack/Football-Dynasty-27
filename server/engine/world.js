@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { db, nowIso } from '../db.js'
 import { SEED, SEED_CLUBS, LEAGUES, clubById, leagueById } from './data.js'
 import { autoLineup, fillSlots, FORMATIONS, SQUAD_ROLES, formationSlots, effectiveRating, positionPenalty, availablePlayers } from './positions.js'
-import { generateSeasonFixtures, seasonWindow } from './fixtures.js'
+import { generateSeasonFixtures, seasonWindow, initialEuropeEntrants } from './fixtures.js'
 import { objectiveFor, ordinal } from './board.js'
 
 const SEASON = 2026
@@ -141,32 +141,6 @@ export function acceptJobOffer(saveId, clubId) {
     body: `The board has appointed ${save.manager_name} as the new manager.${objective}`,
   })
   return { ok: true, clubId }
-}
-
-export function initialEuropeEntrants(clubs) {
-  const tiers = clubs.filter((c) => c.tier === 1)
-  const per = {}
-  for (const c of tiers) (per[c.leagueId] ||= []).push(c)
-  for (const k of Object.keys(per)) per[k].sort((a, b) => b.reputation - a.reputation)
-  const ucl = []
-  const uel = []
-  const uecl = []
-  for (const k of Object.keys(per)) {
-    ucl.push(...per[k].slice(0, 3))
-    uel.push(...per[k].slice(3, 6))
-    uecl.push(...per[k].slice(6, 9))
-  }
-  const extra = tiers.sort((a, b) => b.reputation - a.reputation)
-  for (const c of extra) {
-    if (ucl.length < 16 && !ucl.find((x) => x.id === c.id)) ucl.push(c)
-  }
-  for (const c of extra) {
-    if (uel.length < 16 && !uel.find((x) => x.id === c.id) && !ucl.find((x) => x.id === c.id)) uel.push(c)
-  }
-  for (const c of extra) {
-    if (uecl.length < 16 && ![...uel, ...ucl].find((x) => x.id === c.id) && !uecl.find((x) => x.id === c.id)) uecl.push(c)
-  }
-  return { ucl: ucl.slice(0, 16), uel: uel.slice(0, 16), uecl: uecl.slice(0, 16) }
 }
 
 const SAVE_TABLES = ['clubs', 'players', 'stats', 'fixtures', 'live_matches', 'transfers', 'news', 'shortlist', 'scout_reports', 'tactics', 'lineups', 'finances', 'season_history', 'trophies', 'negotiations', 'offers', 'injury_history', 'player_history', 'job_offers']
@@ -405,10 +379,19 @@ export function ensureLineup(saveId, clubId) {
   return lineup
 }
 
-export function getTable(saveId, competition, season) {
-  const clubs = db.prepare('SELECT * FROM clubs WHERE save_id=? AND league_id=?').all(saveId, competition)
-  const rows = db.prepare(`SELECT home_id, away_id, home_goals, away_goals FROM fixtures WHERE save_id=? AND competition=? AND season=? AND played=1`)
-    .all(saveId, competition, season)
+export function getTable(saveId, competition, season, { round = null } = {}) {
+  const roundSql = round ? ' AND round=?' : ''
+  const roundArgs = round ? [round] : []
+  const participants = db.prepare(`SELECT home_id, away_id FROM fixtures WHERE save_id=? AND competition=? AND season=?${roundSql}`)
+    .all(saveId, competition, season, ...roundArgs)
+  let clubs = db.prepare('SELECT * FROM clubs WHERE save_id=? AND league_id=?').all(saveId, competition)
+  if (!clubs.length && participants.length) {
+    // European competitions are not a league_id, so take the entrants from the draw.
+    const ids = [...new Set(participants.flatMap((f) => [f.home_id, f.away_id]))]
+    clubs = db.prepare(`SELECT * FROM clubs WHERE save_id=? AND id IN (${ids.map(() => '?').join(',')})`).all(saveId, ...ids)
+  }
+  const rows = db.prepare(`SELECT home_id, away_id, home_goals, away_goals FROM fixtures WHERE save_id=? AND competition=? AND season=? AND played=1${roundSql}`)
+    .all(saveId, competition, season, ...roundArgs)
   const table = new Map()
   for (const c of clubs) table.set(c.id, { clubId: c.id, name: c.name, short: c.short, color1: c.color1, color2: c.color2, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0, form: [] })
   for (const f of rows) {

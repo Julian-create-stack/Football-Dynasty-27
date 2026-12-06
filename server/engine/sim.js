@@ -221,13 +221,14 @@ export function buildMatchState(saveId, fixture, { persist = false } = {}) {
     injuries: [],
     finished: false,
     neutral: !!fixture.neutral,
+    referee: pick(REFEREES),
   }
   const sh = teamStrength(home.starters.map((s) => s.player).map((p, i) => ({ ...p, slot: home.starters[i].slot })), home.slots, h.tactics)
   const sa = teamStrength(away.starters.map((s) => s.player).map((p, i) => ({ ...p, slot: away.starters[i].slot })), away.slots, a.tactics)
   const poss = clamp(50 + (sh.mid - sa.mid) * 1.35 + ((h.tactics.tempo || 3) - (a.tactics.tempo || 3)) * 1.5, 30, 70)
   h.stats.poss = Math.round(poss)
   a.stats.poss = 100 - Math.round(poss)
-  state.events.push({ minute: 0, type: 'kickoff', club: null, text: `Kick-off at ${fixture.stadium || 'the stadium'}: ${h.name} vs ${a.name}.` })
+  state.events.push({ minute: 0, type: 'kickoff', club: null, text: `Kick-off at ${fixture.stadium || 'the stadium'}: ${h.name} vs ${a.name}. Referee: ${state.referee}.` })
   return state
 }
 
@@ -258,62 +259,203 @@ function keeperOf(state, side) {
   return st ? { st, player: s.squad[st.playerId] } : null
 }
 
-function doGoal(state, minute, side) {
+const AREAS = ['the middle third', 'the final third', 'the edge of the box', 'down the left', 'down the right', 'the half-space']
+const FOUL_TYPES = ['a late tackle', 'a cynical shirt pull', 'a crunching challenge', 'a rash slide', 'a trip', 'a shoulder barge']
+const REFEREES = ['Michael Oliver', 'Anthony Taylor', 'Simon Hooper', 'Craig Pawson', 'Robert Jones', 'Paul Tierney', 'Chris Kavanagh', 'Stuart Attwell']
+const CROWD_LINES = [
+  'The home end rises as one.',
+  'A wall of noise around the ground.',
+  'The away section is in full voice.',
+  'A nervous hush falls over the stands.',
+  'The crowd senses something is coming.',
+  'Flags waving behind the goal as the tempo lifts.',
+]
+
+function outfield(state, side) {
+  return sidePlayers(state, side).filter((p) => p.position !== 'GK')
+}
+
+function defenderOf(state, side) {
+  const cands = sidePlayers(state, side).filter((p) => POSITION_GROUP[p.position] === 'DEF')
+  return cands.length ? weightedPick(cands, (p) => (p.position === 'CB' ? 2 : 1)) : null
+}
+
+function nextSeq(state) {
+  state.seq = (state.seq || 0) + 1
+  return state.seq
+}
+
+/**
+ * What a watching manager sees before an attempt: possession, territory,
+ * pressure. Lines end open ("…") because the outcome lands on the next tick —
+ * the clock keeps running the whole time.
+ */
+function buildUp(state, minute, side, shooter, seq) {
+  if (!shooter) return
+  const s = state[side]
+  const opp = state[side === 'home' ? 'away' : 'home']
+  const area = pick(AREAS)
+  event(state, minute, 'buildup', side, pick([
+    `${shooter.name} drives forward for ${s.name}…`,
+    `${s.name} work it into ${area} through ${shooter.name}…`,
+    `${shooter.name} takes possession in ${area}…`,
+    `${s.name} probe forward, ${shooter.name} on the ball…`,
+    `${opp.short} are being pinned back — ${shooter.name} picks it up…`,
+  ]), { seq, playerId: shooter.id, playerName: shooter.name })
+  if (Math.random() < 0.55) {
+    event(state, minute, 'buildup', side, pick([
+      'The pressure is building…',
+      'He cuts inside and shapes to shoot…',
+      `The crowd rises as ${shooter.name} lines it up…`,
+      'Space opens up in front of him…',
+      'He rides the challenge and keeps going…',
+    ]), { seq, playerId: shooter.id, playerName: shooter.name })
+  }
+}
+
+function doGoal(state, minute, side, shooter = null, { kind = 'open', text = null } = {}) {
   const s = state[side]
   const cands = scorerCandidates(state, side)
-  if (!cands.length) return
-  const scorer = weightedPick(cands, scoreWeight)
+  if (!cands.length) return null
+  const scorer = shooter && cands.some((p) => p.id === shooter.id) ? shooter : weightedPick(cands, scoreWeight)
   const assistPool = cands.filter((p) => p.id !== scorer.id)
-  const assister = assistPool.length && Math.random() < 0.72 ? weightedPick(assistPool, assistWeight) : null
+  const assister = kind === 'open' && assistPool.length && Math.random() < 0.72 ? weightedPick(assistPool, assistWeight) : null
   s.score++
   s.stats.shots++
   s.stats.sot++
   s.stats.xg = Math.round((s.stats.xg + rand(0.12, 0.55)) * 100) / 100
   enterPitch(s, scorer.id, s.starters.find((st) => st.playerId === scorer.id)?.slot ?? 0).goals++
   if (assister) enterPitch(s, assister.id, s.starters.find((st) => st.playerId === assister.id)?.slot ?? 0).assists++
-  event(state, minute, 'goal', side, `GOAL! ${scorer.name} scores for ${s.name}${assister ? `, assisted by ${assister.name}` : ''}.`, {
+  let line = text
+  if (!line) {
+    const finish = pick([
+      'slots it calmly', 'buries it low into the corner', 'lashes it high into the net',
+      'sweeps it home first time', 'finishes with real composure',
+    ])
+    line = Math.random() < 0.08
+      ? `It deflects off the crossbar and in! ${scorer.name} will take it.`
+      : `GOAL! ${scorer.name} ${finish}${assister ? `, set up by ${assister.name}` : ''}.`
+  }
+  event(state, minute, 'goal', side, line, {
     playerId: scorer.id, playerName: scorer.name, assistId: assister?.id, assistName: assister?.name,
     score: [state.home.score, state.away.score],
   })
+  return scorer
 }
 
-function doShot(state, minute, side, onTarget) {
+function doShot(state, minute, side, onTarget, shooter = null) {
   const s = state[side]
   const cands = scorerCandidates(state, side)
   if (!cands.length) return
-  const shooter = weightedPick(cands, scoreWeight)
+  const sh = shooter && cands.some((p) => p.id === shooter.id) ? shooter : weightedPick(cands, scoreWeight)
+  const opp = side === 'home' ? 'away' : 'home'
+  const gk = keeperOf(state, opp)
   s.stats.shots++
   s.stats.xg = Math.round((s.stats.xg + rand(0.03, 0.22)) * 100) / 100
   if (onTarget) {
     s.stats.sot++
-    const opp = side === 'home' ? 'away' : 'home'
-    const gk = keeperOf(state, opp)
     if (gk) enterPitch(state[opp], gk.player.id, gk.st.slot).saves++
-    event(state, minute, 'save', side, `${shooter.name} tests the keeper${gk ? `, ${gk.player.name} saves` : ''}.`, { playerId: shooter.id, playerName: shooter.name })
+    event(state, minute, 'save', side, pick([
+      `${sh.name} tests the keeper and ${gk ? gk.player.name : 'the goalkeeper'} gets a strong hand to it.`,
+      `${gk ? gk.player.name : 'The keeper'} parries it away — ${sh.name} was close.`,
+      `${sh.name} forces a save at the near post.`,
+    ]), { playerId: sh.id, playerName: sh.name })
   } else {
-    event(state, minute, 'shot', side, `${shooter.name} fires off target for ${s.name}.`, { playerId: shooter.id, playerName: shooter.name })
+    const roll = Math.random()
+    if (roll < 0.16) {
+      event(state, minute, 'shot', side, `${sh.name} strikes the crossbar — inches away!`, { playerId: sh.id, playerName: sh.name })
+    } else if (roll < 0.32) {
+      const blocker = defenderOf(state, opp)
+      event(state, minute, 'shot', side, `Blocked! ${blocker ? blocker.name : 'A defender'} throws himself in front of ${sh.name}'s effort.`, { playerId: sh.id, playerName: sh.name })
+    } else {
+      event(state, minute, 'shot', side, `${sh.name} drags it wide of the far post.`, { playerId: sh.id, playerName: sh.name })
+    }
   }
 }
 
-function doCard(state, minute, side) {
+function doPenalty(state, minute, side, seq) {
   const s = state[side]
-  const cands = sidePlayers(state, side).filter((p) => p.position !== 'GK')
+  const cands = scorerCandidates(state, side)
+  if (!cands.length) return
+  const taker = weightedPick(cands, (p) => (p.attrs?.finishing ?? 60) + (p.attrs?.composure ?? 60))
+  const opp = side === 'home' ? 'away' : 'home'
+  const gk = keeperOf(state, opp)
+  event(state, minute, 'penalty', side, `PENALTY to ${s.name}! The referee points to the spot.`, { seq, playerId: taker.id, playerName: taker.name })
+  if (Math.random() < 0.76) {
+    doGoal(state, minute, side, taker, { kind: 'penalty', text: `GOAL! ${taker.name} sends the keeper the wrong way from the spot.` })
+  } else {
+    s.stats.shots++
+    s.stats.sot++
+    if (gk) enterPitch(state[opp], gk.player.id, gk.st.slot).saves++
+    event(state, minute, 'save', side, `${taker.name} is denied — ${gk ? gk.player.name : 'the keeper'} guesses right and saves the penalty!`, { seq, playerId: taker.id, playerName: taker.name })
+  }
+}
+
+function doFoul(state, minute, side) {
+  const s = state[side]
+  const cands = outfield(state, side)
   if (!cands.length) return
   const p = weightedPick(cands, (x) => 100 - (x.attrs?.composure ?? 60) + (x.attrs?.aggression ?? 60) * 0.4)
+  const seq = nextSeq(state)
   s.stats.fouls++
-  const red = Math.random() < 0.012
   const slot = s.starters.find((st) => st.playerId === p.id)?.slot ?? 0
-  if (red) {
+  event(state, minute, 'foul', side, `All eyes on the referee after ${p.name} goes in with ${pick(FOUL_TYPES)}…`, { seq, playerId: p.id, playerName: p.name })
+  const roll = Math.random()
+  const ref = state.referee || 'the referee'
+  // A booked player is careful — and the referee gives him a final warning far
+  // more often than a second yellow.
+  const cardChance = (s.contrib[p.id]?.yellow || 0) > 0 ? 0.05 : 0.20
+  if (roll < 0.012) {
     s.stats.red++
     enterPitch(s, p.id, slot).red++
     s.starters = s.starters.filter((st) => st.playerId !== p.id)
-    event(state, minute, 'red', side, `RED CARD! ${p.name} is sent off for ${s.name}.`, { playerId: p.id, playerName: p.name })
-  } else if (Math.random() < 0.19) {
+    event(state, minute, 'red', side, `RED CARD! ${p.name} is sent off by ${ref} — ${s.name} are down to ${s.starters.length} men.`, { seq, playerId: p.id, playerName: p.name })
+  } else if (roll < cardChance) {
     s.stats.yellow++
-    enterPitch(s, p.id, slot).yellow++
-    event(state, minute, 'yellow', side, `Yellow card for ${p.name} (${s.name}).`, { playerId: p.id, playerName: p.name })
+    const booking = enterPitch(s, p.id, slot)
+    booking.yellow++
+    if (booking.yellow >= 2) {
+      s.stats.red++
+      booking.red++
+      s.starters = s.starters.filter((st) => st.playerId !== p.id)
+      event(state, minute, 'red', side, `SECOND YELLOW! ${p.name} is booked again by ${ref} and is off — ${s.name} down to ${s.starters.length} men.`, { seq, playerId: p.id, playerName: p.name })
+    } else {
+      event(state, minute, 'yellow', side, `Yellow card for ${p.name} — ${ref} had no choice.`, { seq, playerId: p.id, playerName: p.name })
+    }
   } else {
-    event(state, minute, 'foul', side, `Foul by ${p.name}.`, { playerId: p.id, playerName: p.name })
+    event(state, minute, 'foul', side, `Only a warning for ${p.name} — ${ref} keeps his cards away.`, { seq, playerId: p.id, playerName: p.name })
+  }
+  // Roughly one foul in twenty is inside the box and given as a penalty.
+  if (Math.random() < 0.05) doPenalty(state, minute, side === 'home' ? 'away' : 'home', seq)
+}
+
+function doCorner(state, minute, side) {
+  const s = state[side]
+  const oppSide = side === 'home' ? 'away' : 'home'
+  const seq = nextSeq(state)
+  s.stats.corners++
+  event(state, minute, 'corner', side, `It's a corner for ${s.name}…`, { seq })
+  event(state, minute, 'corner', side, `${state[oppSide].short} get themselves set in the box…`, { seq })
+  const takers = outfield(state, side)
+  const taker = takers.length ? weightedPick(takers, (p) => (p.attrs?.crossing ?? 60) + (p.attrs?.vision ?? 60) * 0.5) : null
+  if (Math.random() < 0.05) {
+    const defs = sidePlayers(state, side).filter((p) => POSITION_GROUP[p.position] === 'DEF')
+    const header = defs.length
+      ? weightedPick(defs, (p) => (p.attrs?.heading ?? 60) + (p.attrs?.jumping ?? 60) + (p.attrs?.strength ?? 60) * 0.5)
+      : null
+    const scorer = header || weightedPick(takers, scoreWeight)
+    doGoal(state, minute, side, scorer, {
+      kind: 'corner',
+      text: `GOAL! ${scorer.name} rises highest and heads it in from ${taker ? `${taker.name}'s` : 'the'} corner!`,
+    })
+  } else {
+    const clr = defenderOf(state, oppSide)
+    const gk = keeperOf(state, oppSide)
+    event(state, minute, 'corner', side, pick([
+      `${clr ? clr.name : 'The defence'} gets up first and clears ${taker ? `${taker.name}'s` : 'the'} corner away.`,
+      `${clr ? clr.name : 'A defender'} heads ${taker ? `${taker.name}'s corner` : 'it'} clear at the near post.`,
+      gk ? `${gk.player.name} comes through the crowd and punches ${taker ? `${taker.name}'s corner` : 'it'} clear.` : 'The defence clears it away.',
+    ]), { seq })
   }
 }
 
@@ -324,7 +466,13 @@ function doInjury(state, minute, side) {
   const p = weightedPick(cands, (x) => 40 + (100 - (x.fitness ?? 100)) * 4)
   const weeks = Math.random() < 0.6 ? 1 : Math.random() < 0.8 ? 3 : 6
   state.injuries.push({ playerId: p.id, clubId: s.clubId, name: p.name, weeks })
-  event(state, minute, 'injury', side, `${p.name} pulls up injured and cannot continue.`, { playerId: p.id, playerName: p.name })
+  event(state, minute, 'injury', side, pick([
+    `${p.name} goes down and stays down — the physio is on.`,
+    `${p.name} pulls up and signals straight to the bench.`,
+    `${p.name} is down in pain after that challenge.`,
+    `The stretcher is being readied for ${p.name}.`,
+    `${p.name} waves to the bench — he cannot go on.`,
+  ]), { playerId: p.id, playerName: p.name })
   if (s.bench.length && s.subsUsed < 5) {
     const sub = s.bench.shift()
     const slot = s.starters.find((st) => st.playerId === p.id)?.slot ?? 0
@@ -365,6 +513,20 @@ function accrueMinutes(state) {
   }
 }
 
+/**
+ * Possession is a live number, not a pre-match estimate: it drifts toward the
+ * side currently controlling midfield and swings when a red card leaves a team
+ * a man short.
+ */
+function driftPossession(state, sh, sa) {
+  const men = state.home.starters.length - state.away.starters.length
+  const target = clamp(50 + (sh.mid - sa.mid) * 1.35 + men * 3.2, 24, 76)
+  const cur = state.home.stats.poss
+  const next = Math.round(clamp(cur + (target - cur) * 0.07 + rand(-1.2, 1.2), 22, 78))
+  state.home.stats.poss = next
+  state.away.stats.poss = 100 - next
+}
+
 export function tickMatch(state, minutes = 1) {
   if (state.finished) return state
   const target = Math.min(90, state.minute + minutes)
@@ -372,12 +534,15 @@ export function tickMatch(state, minutes = 1) {
     state.minute = m
     accrueMinutes(state)
     if (m === 45) {
+      event(state, 45, 'added', null, `The fourth official signals ${1 + Math.floor(Math.random() * 3)} minutes of added time.`)
       event(state, 45, 'ht', null, `Half-time: ${state.home.name} ${state.home.score} - ${state.away.score} ${state.away.name}.`)
       continue
     }
     if (m === 90) break
     const sh = currentStrength(state, 'home')
     const sa = currentStrength(state, 'away')
+    driftPossession(state, sh, sa)
+    if (Math.random() < 0.05) event(state, m, 'crowd', null, pick(CROWD_LINES))
     const homeAdv = state.neutral ? 0 : 1.0
     const atkH = attackScore(sh) + homeAdv
     const atkA = attackScore(sa)
@@ -391,26 +556,42 @@ export function tickMatch(state, minutes = 1) {
     const pGoalH = (lamH / 90) * fatH
     const pGoalA = (lamA / 90) * fatH
     const r = Math.random()
-    if (r < pGoalH) doGoal(state, m, 'home')
-    else if (r < pGoalH + pGoalA) doGoal(state, m, 'away')
-    else {
+    if (r < pGoalH) {
+      const shooter = weightedPick(scorerCandidates(state, 'home'), scoreWeight)
+      buildUp(state, m, 'home', shooter, nextSeq(state))
+      doGoal(state, m, 'home', shooter)
+    } else if (r < pGoalH + pGoalA) {
+      const shooter = weightedPick(scorerCandidates(state, 'away'), scoreWeight)
+      buildUp(state, m, 'away', shooter, nextSeq(state))
+      doGoal(state, m, 'away', shooter)
+    } else {
       const shotH = (lamH * 6.2) / 90
       const shotA = (lamA * 6.2) / 90
       const s = Math.random()
-      if (s < shotH) doShot(state, m, 'home', Math.random() < 0.42)
-      else if (s < shotH + shotA) doShot(state, m, 'away', Math.random() < 0.42)
-      else if (Math.random() < 0.14) {
-        const side = Math.random() < 0.5 ? 'home' : 'away'
-        doCard(state, m, side)
-      } else if (Math.random() < 0.005) {
-        doInjury(state, m, Math.random() < 0.5 ? 'home' : 'away')
-      } else if (Math.random() < 0.05) {
-        aiSubs(state, m, Math.random() < 0.5 ? 'home' : 'away')
+      if (s < shotH) {
+        const shooter = weightedPick(scorerCandidates(state, 'home'), scoreWeight)
+        buildUp(state, m, 'home', shooter, nextSeq(state))
+        doShot(state, m, 'home', Math.random() < 0.42, shooter)
+      } else if (s < shotH + shotA) {
+        const shooter = weightedPick(scorerCandidates(state, 'away'), scoreWeight)
+        buildUp(state, m, 'away', shooter, nextSeq(state))
+        doShot(state, m, 'away', Math.random() < 0.42, shooter)
+      } else {
+        // Corners average around ten a game, split by who is on top.
+        const cornerTotal = 0.14
+        const cornerH = cornerTotal * (atkH / (atkH + atkA))
+        const c = Math.random()
+        if (c < cornerH) doCorner(state, m, 'home')
+        else if (c < cornerTotal) doCorner(state, m, 'away')
+        else if (c < cornerTotal + 0.30) doFoul(state, m, Math.random() < 0.5 ? 'home' : 'away')
+        else if (c < cornerTotal + 0.305) doInjury(state, m, Math.random() < 0.5 ? 'home' : 'away')
+        else if (c < cornerTotal + 0.345) aiSubs(state, m, Math.random() < 0.5 ? 'home' : 'away')
       }
     }
   }
   if (target >= 90) {
     state.finished = true
+    event(state, 90, 'added', null, `The board goes up: ${2 + Math.floor(Math.random() * 4)} minutes added on.`)
     event(state, 90, 'ft', null, `Full-time: ${state.home.name} ${state.home.score} - ${state.away.score} ${state.away.name}.`)
   }
   return state
@@ -460,10 +641,84 @@ export function publicState(state, { reveal = true } = {}) {
     competition: state.competition,
     minute: state.minute,
     finished: state.finished,
+    pens: state.pens || null,
     home: side(state.home),
     away: side(state.away),
     events: reveal ? state.events : state.events.filter((e) => ['goal', 'ht', 'ft', 'red'].includes(e.type)),
   }
+}
+
+const KNOCKOUT_ROUNDS = new Set(['R32', 'R16', 'QF', 'SF', 'F', 'PO'])
+const TWO_LEG_ROUNDS = new Set(['PO', 'R16', 'QF', 'SF'])
+
+function tieGoalsFor(f, clubId) {
+  return f.home_id === clubId ? f.home_goals : f.away_goals
+}
+
+/**
+ * A knockout tie is decided on the night, or on aggregate when it has two legs.
+ * Level after that goes to penalties — the second leg's shootout settles it.
+ */
+function needsShootout(saveId, fixture, state) {
+  if (!KNOCKOUT_ROUNDS.has(fixture.round)) return false
+  const twoLeg = fixture.competition === 'ucl' && TWO_LEG_ROUNDS.has(fixture.round)
+  // A single leg is settled on the night; a two-legged tie on the aggregate.
+  if (!twoLeg) return state.home.score === state.away.score
+  if ((fixture.leg || 1) !== 2) return false
+  const other = db.prepare(`SELECT * FROM fixtures WHERE save_id=? AND competition=? AND season=? AND round=? AND bracket=? AND id!=?`)
+    .get(saveId, fixture.competition, fixture.season, fixture.round, fixture.bracket, fixture.id)
+  if (!other || !other.played) return false
+  const home = state.home.score + tieGoalsFor(other, fixture.home_id)
+  const away = state.away.score + tieGoalsFor(other, fixture.away_id)
+  return home === away
+}
+
+/** Best of five, then sudden death. Returns the running score and every kick. */
+export function runShootout(state) {
+  const score = { home: 0, away: 0 }
+  const kicks = []
+  const used = { home: new Set(), away: new Set() }
+  const kick = (side) => {
+    const opp = side === 'home' ? 'away' : 'home'
+    const pool = outfield(state, side)
+    const fresh = pool.filter((p) => !used[side].has(p.id))
+    const list = fresh.length ? fresh : pool
+    const taker = list.length ? weightedPick(list, (p) => (p.attrs?.finishing ?? 60) + (p.attrs?.composure ?? 60)) : null
+    const gk = keeperOf(state, opp)
+    const skill = taker ? ((taker.attrs?.finishing ?? 60) + (taker.attrs?.composure ?? 60)) / 2 : 62
+    const keep = gk ? ((gk.player.attrs?.gk_reflexes ?? 60) + (gk.player.attrs?.gk_diving ?? 60)) / 2 : 60
+    const scored = Math.random() < clamp(0.80 + (skill - keep) / 300, 0.58, 0.94)
+    if (taker) used[side].add(taker.id)
+    if (scored) score[side]++
+    kicks.push({ side, scored, playerName: taker?.name || state[side].short, score: [score.home, score.away] })
+  }
+  let homeTaken = 0
+  let awayTaken = 0
+  for (let i = 0; i < 5; i++) {
+    kick('home'); homeTaken++
+    if (score.home > score.away + (5 - awayTaken)) break
+    kick('away'); awayTaken++
+    if (score.away > score.home + (5 - homeTaken)) break
+  }
+  let guard = 0
+  while (score.home === score.away && guard++ < 15) { kick('home'); kick('away') }
+  return { home: score.home, away: score.away, kicks }
+}
+
+function resolveShootout(saveId, fixture, state) {
+  if (!needsShootout(saveId, fixture, state)) return null
+  const result = runShootout(state)
+  state.pens = { home: result.home, away: result.away }
+  const secondLeg = fixture.competition === 'ucl' && (fixture.leg || 1) === 2
+  event(state, 90, 'shootout', null, `${secondLeg ? 'Level on aggregate — i' : 'I'}t goes to a penalty shootout.`)
+  for (const k of result.kicks) {
+    event(state, 90, 'shootout', k.side, k.scored
+      ? `${k.playerName} scores — ${k.score[0]}-${k.score[1]}.`
+      : `${k.playerName} misses — ${k.score[0]}-${k.score[1]}.`, { playerName: k.playerName, scored: k.scored })
+  }
+  const winner = result.home > result.away ? state.home : state.away
+  event(state, 90, 'shootout', null, `${winner.name} win the shootout ${Math.max(result.home, result.away)}-${Math.min(result.home, result.away)}.`)
+  return result
 }
 
 export function applyResult(saveId, fixture, state) {
@@ -483,8 +738,9 @@ export function applyResult(saveId, fixture, state) {
     return p ? { id: p.id, name: p.name, position: p.position, number: p.squadNumber, ovr: p.ovr } : null
   }).filter(Boolean)
   const stats = { home: state.home.stats, away: state.away.stats, possession: [poss, 100 - poss], lineups, bench: { home: benchOf('home'), away: benchOf('away') } }
-  db.prepare('UPDATE fixtures SET played=1, home_goals=?, away_goals=?, events=?, stats=?, attendance=? WHERE save_id=? AND id=?')
-    .run(homeScore, awayScore, JSON.stringify(state.events), JSON.stringify(stats), state.attendance || 0, saveId, fixture.id)
+  const pens = resolveShootout(saveId, fixture, state)
+  db.prepare('UPDATE fixtures SET played=1, home_goals=?, away_goals=?, pen_home=?, pen_away=?, events=?, stats=?, attendance=? WHERE save_id=? AND id=?')
+    .run(homeScore, awayScore, pens?.home ?? null, pens?.away ?? null, JSON.stringify(state.events), JSON.stringify(stats), state.attendance || 0, saveId, fixture.id)
 
   const upsert = db.prepare(`INSERT INTO stats (save_id,player_id,season,apps,starts,goals,assists,minutes,rating_sum,yellow,red,clean_sheets,saves)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)

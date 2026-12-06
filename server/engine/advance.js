@@ -303,26 +303,30 @@ function europeFromTables(tables) {
   const ucl = []
   const uel = []
   const uecl = []
+  // The Champions League takes the top six of every top division, then the
+  // best of the rest, to fill its 36-club league phase.
   for (const lid of tier1) {
     const t = tables[lid] || []
-    ucl.push(...t.slice(0, 3))
-    uel.push(...t.slice(3, 6))
-    uecl.push(...t.slice(6, 9))
+    ucl.push(...t.slice(0, 6))
+    uel.push(...t.slice(6, 9))
+    uecl.push(...t.slice(9, 12))
   }
   const all = tier1.flatMap((lid) => (tables[lid] || []).map((r) => ({ ...r, league: lid })))
-  const extraUcl = all.filter((r) => !ucl.find((x) => x.clubId === r.clubId)).sort((a, b) => b.pts - a.pts || b.gd - a.gd)[0]
-  if (extraUcl) ucl.push(extraUcl)
-  const extraUel = all.filter((r) => !ucl.find((x) => x.clubId === r.clubId) && !uel.find((x) => x.clubId === r.clubId)).sort((a, b) => b.pts - a.pts || b.gd - a.gd)[0]
-  if (extraUel) uel.push(extraUel)
-  const extraUecl = all.filter((r) => !ucl.find((x) => x.clubId === r.clubId) && !uel.find((x) => x.clubId === r.clubId) && !uecl.find((x) => x.clubId === r.clubId)).sort((a, b) => b.pts - a.pts || b.gd - a.gd)[0]
-  if (extraUecl) uecl.push(extraUecl)
-  return { ucl: ucl.slice(0, 16), uel: uel.slice(0, 16), uecl: uecl.slice(0, 16) }
+    .sort((a, b) => b.pts - a.pts || b.gd - a.gd)
+  const inUcl = (r) => ucl.find((x) => x.clubId === r.clubId)
+  const inUel = (r) => uel.find((x) => x.clubId === r.clubId)
+  for (const r of all) { if (ucl.length < 36 && !inUcl(r)) ucl.push(r) }
+  for (const r of all) { if (uel.length < 16 && !inUcl(r) && !inUel(r)) uel.push(r) }
+  for (const r of all) { if (uecl.length < 16 && !inUcl(r) && !inUel(r) && !uecl.find((x) => x.clubId === r.clubId)) uecl.push(r) }
+  return { ucl: ucl.slice(0, 36), uel: uel.slice(0, 16), uecl: uecl.slice(0, 16) }
 }
 
 function cupWinner(saveId, comp, season) {
   const f = db.prepare("SELECT * FROM fixtures WHERE save_id=? AND competition=? AND season=? AND round='F' AND played=1").get(saveId, comp, season)
   if (!f) return null
-  return f.home_goals >= f.away_goals ? f.home_id : f.away_id
+  if (f.home_goals !== f.away_goals) return f.home_goals > f.away_goals ? f.home_id : f.away_id
+  if (f.pen_home != null && f.pen_away != null && f.pen_home !== f.pen_away) return f.pen_home > f.pen_away ? f.home_id : f.away_id
+  return f.home_id
 }
 
 export function rolloverSeason(saveId) {

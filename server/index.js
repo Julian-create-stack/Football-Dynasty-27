@@ -12,7 +12,10 @@ import { startLiveMatch, tickLiveMatch, publicState, makeSub, simulateFixture, t
 import { evaluateTransferOffer, evaluateContractOffer, releasePlayer, promoteYouth, resolveOffer, marketValue, isWindowOpen, contractYearsLeft, generateIncomingOffers, wageExpectation, hasTransferredThisPeriod, transferPeriod } from './engine/transfers.js'
 import { FORMATIONS, SQUAD_ROLES, formationSlots, POSITION_LABEL, POSITION_GROUP, autoLineup } from './engine/positions.js'
 import { TOP_LEAGUES, SECOND_LEAGUES, SEED_CLUBS, LEAGUES, PAIR_TIER2 } from './engine/data.js'
-import { COMPETITION_NAMES, CUP_BY_COUNTRY } from './engine/fixtures.js'
+import { COMPETITION_NAMES, CUP_BY_COUNTRY, repairUclFormat } from './engine/fixtures.js'
+
+// Careers seeded before the 36-club league phase are moved over on boot.
+repairUclFormat(db)
 
 const app = express()
 app.use(express.json({ limit: '2mb' }))
@@ -576,6 +579,7 @@ function fixtureRowDto(f) {
   return {
     id: f.id, competition: f.competition, competitionName: COMPETITION_NAMES[f.competition] || f.competition,
     round: f.round, matchday: f.matchday, date: f.date, played: !!f.played,
+    leg: f.leg || 1, penHome: f.pen_home, penAway: f.pen_away,
     homeId: f.home_id, awayId: f.away_id, homeName: f.home_name, awayName: f.away_name,
     homeShort: f.home_short, awayShort: f.away_short,
     homeColor: f.home_color, awayColor: f.away_color,
@@ -621,7 +625,10 @@ api.get('/competitions', withSave((req, res, save) => {
   const comp = req.query.comp || club.league_id
   const competitions = competitionList()
   const isLeague = LEAGUES.some((l) => l.id === comp)
-  const table = isLeague ? getTable(save.id, comp, save.season) : null
+  // The Champions League has a league phase of its own before its knockout bracket.
+  const isEurope = comp === 'ucl'
+  const hasTable = isLeague || isEurope
+  const table = hasTable ? getTable(save.id, comp, save.season, isEurope ? { round: 'LP' } : undefined) : null
   const fixtures = db.prepare(`SELECT f.*, h.name as home_name, h.short as home_short, a.name as away_name, a.short as away_short
     FROM fixtures f JOIN clubs h ON h.save_id=f.save_id AND h.id=f.home_id JOIN clubs a ON a.save_id=f.save_id AND a.id=f.away_id
     WHERE f.save_id=? AND f.competition=? AND f.season=? ORDER BY f.date, f.id`).all(save.id, comp, save.season)
@@ -630,7 +637,7 @@ api.get('/competitions', withSave((req, res, save) => {
     WHERE s.save_id=? AND s.season=? AND c.league_id=? ORDER BY s.goals DESC, s.assists DESC LIMIT 12`).all(save.id, save.season, comp) : []
   const history = db.prepare('SELECT * FROM season_history WHERE save_id=? AND competition=? ORDER BY season DESC').all(save.id, comp)
   res.json({
-    selected: comp, isLeague, competitions, table, fixtures, topScorers, history,
+    selected: comp, isLeague, isEurope, hasTable, competitions, table, fixtures, topScorers, history,
     winners: history.map((h) => ({ season: h.season, winner: h.winner_name })),
   })
 }))
@@ -678,7 +685,10 @@ api.get('/match/:id', withSave((req, res, save) => {
   const f = getFixture(save.id, Number(req.params.id))
   if (!f) return res.status(404).json({ error: 'Fixture not found' })
   if (f.home_id !== save.club_id && f.away_id !== save.club_id) return res.status(403).json({ error: 'Not your fixture' })
-  if (f.played) return res.json({ played: true, fixture: f, events: JSON.parse(f.events || '[]'), stats: JSON.parse(f.stats || '{}') })
+  if (f.played) return res.json({
+    played: true, fixture: f, events: JSON.parse(f.events || '[]'), stats: JSON.parse(f.stats || '{}'),
+    pens: f.pen_home != null && f.pen_away != null ? { home: f.pen_home, away: f.pen_away } : null,
+  })
   const state = startLiveMatch(save.id, f)
   res.json({ played: false, fixture: f, state: publicState(state) })
 }))
