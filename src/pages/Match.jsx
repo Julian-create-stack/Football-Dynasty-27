@@ -10,11 +10,13 @@ import { useGame } from '../store.jsx'
 import ClubBadge from '../components/ClubBadge.jsx'
 import MatchReportPanel from '../components/MatchReportPanel.jsx'
 import LiveTicker from '../components/LiveTicker.jsx'
+import PenaltyShootout from '../components/PenaltyShootout.jsx'
 import { Btn, Chip, Field, Panel, Select, Spinner, Tabs, Meter } from '../components/ui.jsx'
 import { dateLong, ratingTone } from '../lib/format.js'
 
 const EVENT_STYLE = {
   goal: { icon: CircleDot, tone: 'text-[#c8ff4d]', bg: 'border-lime/40 bg-lime/[0.07]' },
+  shootout: { icon: Target, tone: 'text-[#c8ff4d]', bg: 'border-white/5 bg-white/[0.02]' },
   penalty: { icon: AlertTriangle, tone: 'text-amber-300', bg: 'border-amber-400/25 bg-amber-500/[0.06]' },
   corner: { icon: CircleDot, tone: 'text-[#c9b6ff]', bg: 'border-white/5 bg-white/[0.015]' },
   buildup: { icon: Activity, tone: 'text-white/30', bg: 'border-transparent bg-transparent' },
@@ -23,6 +25,8 @@ const EVENT_STYLE = {
   yellow: { icon: AlertTriangle, tone: 'text-amber-300', bg: 'border-amber-400/20 bg-amber-500/[0.05]' },
   red: { icon: AlertTriangle, tone: 'text-rose-300', bg: 'border-rose-400/30 bg-rose-500/[0.08]' },
   foul: { icon: Activity, tone: 'text-white/25', bg: 'border-white/5 bg-white/[0.01]' },
+  crowd: { icon: Users, tone: 'text-white/30', bg: 'border-transparent bg-transparent' },
+  added: { icon: ChevronDown, tone: 'text-white/45', bg: 'border-white/5 bg-white/[0.015]' },
   injury: { icon: Activity, tone: 'text-rose-300', bg: 'border-rose-400/20 bg-rose-500/[0.05]' },
   sub: { icon: ArrowLeftRight, tone: 'text-[#c9b6ff]', bg: 'border-white/5 bg-white/[0.015]' },
   kickoff: { icon: Play, tone: 'text-white/40', bg: 'border-white/5 bg-white/[0.015]' },
@@ -39,6 +43,7 @@ export default function Match() {
   const [played, setPlayed] = useState(false)
   const [playedEvents, setPlayedEvents] = useState([])
   const [playedStats, setPlayedStats] = useState({})
+  const [playedPens, setPlayedPens] = useState(null)
   const [loading, setLoading] = useState(true)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(2)
@@ -52,7 +57,7 @@ export default function Match() {
   useEffect(() => {
     api.get(`/match/${id}`).then((d) => {
       setFixture(d.fixture)
-      if (d.played) { setPlayed(true); setPlayedEvents(d.events || []); setPlayedStats(d.stats || {}); setFinished(true) }
+      if (d.played) { setPlayed(true); setPlayedEvents(d.events || []); setPlayedStats(d.stats || {}); setPlayedPens(d.pens || null); setFinished(true) }
       else { setState(d.state); setFinished(d.state.finished) }
     }).catch((e) => notify(e.message, 'error')).finally(() => setLoading(false))
   }, [id])
@@ -85,6 +90,7 @@ export default function Match() {
   const homeScore = state ? state.home.score : fixture.home_goals
   const awayScore = state ? state.away.score : fixture.away_goals
   const events = state ? state.events : playedEvents
+  const pens = state?.pens || playedPens
   const userSide = fixture.home_id === game?.club?.id ? 'home' : 'away'
   const me = state?.[userSide]
 
@@ -139,7 +145,9 @@ export default function Match() {
     ['Yellow cards', state.home.stats.yellow, state.away.stats.yellow, ''],
   ] : []
 
-  const resultLabel = homeScore > awayScore ? `${fixture.home_short} win` : homeScore < awayScore ? `${fixture.away_short} win` : 'Honours even'
+  const resultLabel = pens
+    ? `${pens.home > pens.away ? fixture.home_short : fixture.away_short} win on penalties`
+    : homeScore > awayScore ? `${fixture.home_short} win` : homeScore < awayScore ? `${fixture.away_short} win` : 'Honours even'
 
   return (
     <div className="space-y-4">
@@ -168,6 +176,11 @@ export default function Match() {
                 {!finished && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#c8ff4d]" />}
                 {finished ? 'Full time' : minute === 0 ? 'Pre-match' : !playing ? `Paused · ${minute}'` : `${minute}'`}
               </div>
+              {pens && (
+                <div className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/50">
+                  Penalties {pens.home}–{pens.away}
+                </div>
+              )}
             </div>
             <div className="flex flex-col items-center text-center">
               <ClubBadge club={{ short: fixture.away_short, color1: fixture.away_color }} size={62} glow />
@@ -186,6 +199,10 @@ export default function Match() {
           )}
         </div>
       </Panel>
+
+      {pens && (
+        <PenaltyShootout pens={pens} events={events} homeShort={fixture.home_short} awayShort={fixture.away_short} />
+      )}
 
       {!finished && state && minute > 0 && (
         <LiveTicker

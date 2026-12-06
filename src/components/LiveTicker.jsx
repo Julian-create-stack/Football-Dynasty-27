@@ -7,12 +7,15 @@ import { Play, Pause } from 'lucide-react'
 // the match clock keeps running behind them unless the manager pauses.
 const TONE = {
   goal: 'text-[#c8ff4d]',
+  shootout: 'text-[#c8ff4d]',
   penalty: 'text-amber-300',
   red: 'text-rose-300',
   yellow: 'text-amber-300',
   save: 'text-[#9fc0ff]',
   corner: 'text-[#c9b6ff]',
   foul: 'text-white/50',
+  crowd: 'text-white/35',
+  added: 'text-white/50',
   buildup: 'text-white/45',
   shot: 'text-white/55',
   injury: 'text-rose-300',
@@ -28,6 +31,10 @@ export default function LiveTicker({ events = [], minute = 0, paused, onToggle }
   const [cursor, setCursor] = useState(total)
 
   useEffect(() => { if (total < cursor) setCursor(total) }, [total, cursor])
+
+  // Pausing stops the clock and the commentary together: anything already
+  // played out is shown so the paused minute and the last line agree.
+  useEffect(() => { if (paused && cursor < total) setCursor(total) }, [paused, total, cursor])
 
   useEffect(() => {
     if (paused || cursor >= total) return

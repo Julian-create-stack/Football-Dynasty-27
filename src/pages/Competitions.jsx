@@ -11,7 +11,12 @@ import { flagEmoji } from '../lib/nations.js'
 
 const NOT_STARTED = 'Competition Fixtures and Stats will be released later'
 
-const ZONE = (pos, size, tier) => {
+const ZONE = (pos, size, tier, europe) => {
+  if (europe) {
+    if (pos <= 8) return 'bg-[#3d7bff]/80'
+    if (pos <= 24) return 'bg-emerald-400/60'
+    return 'bg-rose-500/70'
+  }
   if (tier === 2) {
     if (pos <= 2) return 'bg-emerald-400/80'
     if (pos <= 6) return 'bg-emerald-400/35'
@@ -30,11 +35,11 @@ export default function Competitions() {
   const [comp, setComp] = useState(game?.league?.id || 'premier-league')
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [view, setView] = useState('table')
+  const [fixtureView, setFixtureView] = useState('all')
 
   useEffect(() => {
     setLoading(true)
-    api.get(`/competitions?comp=${comp}`).then((d) => { setData(d); setView(d.isLeague ? 'table' : 'bracket') }).catch(() => {}).finally(() => setLoading(false))
+    api.get(`/competitions?comp=${comp}`).then(setData).catch(() => {}).finally(() => setLoading(false))
   }, [comp])
 
   const rounds = useMemo(() => {
@@ -83,7 +88,7 @@ export default function Competitions() {
         ))}
       </div>
 
-      {data.isLeague ? (
+      {data.hasTable ? (
         <div className="grid gap-4 xl:grid-cols-[1fr_330px]">
           <div className="space-y-4">
             <Panel className="overflow-hidden">
@@ -94,7 +99,13 @@ export default function Competitions() {
                   <Chip>{data.fixtures.filter((f) => f.played).length} played</Chip>
                 </div>
                 <div className="flex items-center gap-2 text-[9.5px] text-white/30">
-                  {selectedTier === 2 ? (
+                  {data.isEurope ? (
+                    <>
+                      <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-[#3d7bff]" /> Round of 16</span>
+                      <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Playoff</span>
+                      <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> Out</span>
+                    </>
+                  ) : selectedTier === 2 ? (
                     <>
                       <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Promotion</span>
                       <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400/40" /> Play-offs</span>
@@ -116,7 +127,7 @@ export default function Competitions() {
                       <tr key={r.clubId} className={r.clubId === userClubId ? '!bg-electric/10' : ''} onClick={() => navigate('/players?club=')}>
                         <td>
                           <div className="flex items-center gap-2">
-                            <span className={clsx('h-4 w-1 rounded-full', ZONE(r.position, size, selectedTier))} />
+                            <span className={clsx('h-4 w-1 rounded-full', ZONE(r.position, size, selectedTier, data.isEurope))} />
                             <span className="w-4 text-[11px] text-white/45">{r.position}</span>
                           </div>
                         </td>
@@ -140,7 +151,7 @@ export default function Competitions() {
             <Panel className="overflow-hidden">
               <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
                 <div className="flex items-center gap-2"><CalendarDays size={14} className="text-white/40" /><span className="text-[13px] font-semibold">Fixtures & results</span></div>
-                <Tabs size="sm" tabs={[{ key: 'all', label: 'All' }, { key: 'results', label: 'Results' }, { key: 'upcoming', label: 'Upcoming' }]} value={view} onChange={setView} />
+                <Tabs size="sm" tabs={[{ key: 'all', label: 'All' }, { key: 'results', label: 'Results' }, { key: 'upcoming', label: 'Upcoming' }]} value={fixtureView} onChange={setFixtureView} />
               </div>
               {!data.fixtures.length && <div className="px-4 py-8 text-center text-[12px] text-white/40">{NOT_STARTED}</div>}
               <TableWrap maxH="max-h-[420px]">
@@ -148,14 +159,19 @@ export default function Competitions() {
                   <thead><tr><th>Date</th><th>Round</th><th>Home</th><th></th><th>Away</th><th></th></tr></thead>
                   <tbody>
                     {data.fixtures
-                      .filter((f) => view === 'all' || (view === 'results' ? f.played : !f.played))
+                      .filter((f) => fixtureView === 'all' || (fixtureView === 'results' ? f.played : !f.played))
                       .map((f) => (
                         <tr key={f.id}>
                           <td className="text-white/40">{dateShort(f.date)}</td>
-                          <td className="text-white/35">{f.round}</td>
+                          <td className="text-white/35">{roundLabel(f.round)}</td>
                           <td className={clsx('text-right', f.home_id === userClubId && 'font-semibold text-white')}>{f.home_name}</td>
                           <td className="!px-2 text-center">
-                            {f.played ? <span className="display text-[14px] text-white/85">{f.home_goals} – {f.away_goals}</span> : <span className="text-[10px] text-white/25">vs</span>}
+                            {f.played ? (
+                              <span className="display text-[14px] text-white/85">
+                                {f.home_goals} – {f.away_goals}
+                                {f.pen_home != null && f.pen_away != null && <span className="ml-1 text-[9px] text-white/45">({f.pen_home}–{f.pen_away} p)</span>}
+                              </span>
+                            ) : <span className="text-[10px] text-white/25">vs</span>}
                           </td>
                           <td className={clsx(f.away_id === userClubId && 'font-semibold text-white')}>{f.away_name}</td>
                           <td className="text-right text-[10px] text-white/25">{f.played ? '' : f.date.slice(5)}</td>
@@ -165,10 +181,13 @@ export default function Competitions() {
                 </table>
               </TableWrap>
             </Panel>
+            {data.isEurope && Object.entries(rounds).filter(([round]) => round !== 'LP').map(([round, fixtures]) => (
+              <RoundPanel key={round} round={round} fixtures={fixtures} userClubId={userClubId} />
+            ))}
           </div>
 
           <div className="space-y-4">
-            <Panel className="p-5">
+            {data.isLeague && <Panel className="p-5">
               <SectionHead kicker="Golden boot" title="Top scorers" />
               <div className="mt-3 space-y-1">
                 {data.topScorers.map((s, i) => (
@@ -185,7 +204,7 @@ export default function Competitions() {
                 ))}
                 {!data.topScorers.length && <Empty icon={Goal} title="No goals yet" text={data.fixtures.some((f) => f.played) ? 'Goalscorers appear once matches are played.' : NOT_STARTED} />}
               </div>
-            </Panel>
+            </Panel>}
             <Panel className="p-5">
               <SectionHead kicker="Honours" title="Past winners" />
               <div className="mt-3 space-y-1.5">
@@ -204,34 +223,7 @@ export default function Competitions() {
       ) : (
         <div className="space-y-4">
           {Object.entries(rounds).map(([round, fixtures]) => (
-            <Panel key={round} className="overflow-hidden">
-              <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
-                <span className="display text-[17px]">{roundLabel(round)}</span>
-                <Chip>{fixtures.filter((f) => f.played).length}/{fixtures.length} played</Chip>
-              </div>
-              <div className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-3">
-                {fixtures.map((f) => (
-                  <div key={f.id} className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5">
-                    <div className="mb-1.5 flex items-center justify-between text-[9.5px] text-white/30">
-                      <span>{dateShort(f.date)}</span>
-                      {f.played && <span className="text-emerald-300/70">FT</span>}
-                    </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <ClubBadge club={{ short: f.home_short, color1: '#2a3550' }} size={16} />
-                        <span className={clsx('min-w-0 flex-1 truncate text-[11.5px]', f.played && f.home_goals > f.away_goals ? 'font-semibold text-white' : 'text-white/60')}>{f.home_name}</span>
-                        {f.played && <span className="display text-[14px] text-white/85">{f.home_goals}</span>}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <ClubBadge club={{ short: f.away_short, color1: '#2a3550' }} size={16} />
-                        <span className={clsx('min-w-0 flex-1 truncate text-[11.5px]', f.played && f.away_goals > f.home_goals ? 'font-semibold text-white' : 'text-white/60')}>{f.away_name}</span>
-                        {f.played && <span className="display text-[14px] text-white/85">{f.away_goals}</span>}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </Panel>
+            <RoundPanel key={round} round={round} fixtures={fixtures} userClubId={userClubId} />
           ))}
           {!data.fixtures.length && <Panel><Empty icon={Trophy} title="Fixtures and stats coming soon" text={NOT_STARTED} /></Panel>}
           <Panel className="p-5">
@@ -253,7 +245,46 @@ export default function Competitions() {
   )
 }
 
+function RoundPanel({ round, fixtures, userClubId }) {
+  return (
+    <Panel className="overflow-hidden">
+      <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5">
+        <span className="display text-[17px]">{roundLabel(round)}</span>
+        <Chip>{fixtures.filter((f) => f.played).length}/{fixtures.length} played</Chip>
+      </div>
+      <div className="grid gap-2 p-3 sm:grid-cols-2 xl:grid-cols-3">
+        {fixtures.map((f) => {
+          const mine = f.home_id === userClubId || f.away_id === userClubId
+          return (
+            <div key={f.id} className={clsx('rounded-xl border p-2.5', mine ? 'border-electric/40 bg-electric/[0.06]' : 'border-white/[0.06] bg-white/[0.02]')}>
+              <div className="mb-1.5 flex items-center justify-between text-[9.5px] text-white/30">
+                <span>{dateShort(f.date)}{(f.leg || 1) > 1 ? ' · 2nd leg' : ''}</span>
+                {f.played && <span className="text-emerald-300/70">{f.pen_home != null && f.pen_away != null ? `pens ${f.pen_home}-${f.pen_away}` : 'FT'}</span>}
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <ClubBadge club={{ short: f.home_short, color1: '#2a3550' }} size={16} />
+                  <span className={clsx('min-w-0 flex-1 truncate text-[11.5px]', f.played && f.home_goals > f.away_goals ? 'font-semibold text-white' : 'text-white/60')}>{f.home_name}</span>
+                  {f.played && <span className="display text-[14px] text-white/85">{f.home_goals}</span>}
+                </div>
+                <div className="flex items-center gap-2">
+                  <ClubBadge club={{ short: f.away_short, color1: '#2a3550' }} size={16} />
+                  <span className={clsx('min-w-0 flex-1 truncate text-[11.5px]', f.played && f.away_goals > f.home_goals ? 'font-semibold text-white' : 'text-white/60')}>{f.away_name}</span>
+                  {f.played && <span className="display text-[14px] text-white/85">{f.away_goals}</span>}
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </Panel>
+  )
+}
+
 function roundLabel(r) {
-  const map = { R32: 'Round of 32', R16: 'Round of 16', QF: 'Quarter-final', SF: 'Semi-final', F: 'Final' }
+  const map = {
+    LP: 'League phase', PO: 'Knockout playoff', R32: 'Round of 32', R16: 'Round of 16',
+    QF: 'Quarter-final', SF: 'Semi-final', F: 'Final',
+  }
   return map[r] || r
 }

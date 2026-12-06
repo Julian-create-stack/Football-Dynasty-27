@@ -308,6 +308,10 @@ function ensureColumn(table, column, ddl) {
   if (!columns.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`)
 }
 ensureColumn('stats', 'saves', 'saves INTEGER DEFAULT 0')
+// Two-legged European ties and penalty shootouts arrived with the new format.
+ensureColumn('fixtures', 'leg', 'leg INTEGER DEFAULT 1')
+ensureColumn('fixtures', 'pen_home', 'pen_home INTEGER')
+ensureColumn('fixtures', 'pen_away', 'pen_away INTEGER')
 // Board objectives and the sacking/job-hunt state arrived with the career phase.
 ensureColumn('clubs', 'objective_target', 'objective_target INTEGER')
 ensureColumn('saves', 'sacked', 'sacked INTEGER DEFAULT 0')
