@@ -9,11 +9,15 @@ import { api } from '../api.js'
 import { useGame } from '../store.jsx'
 import ClubBadge from '../components/ClubBadge.jsx'
 import MatchReportPanel from '../components/MatchReportPanel.jsx'
+import LiveTicker from '../components/LiveTicker.jsx'
 import { Btn, Chip, Field, Panel, Select, Spinner, Tabs, Meter } from '../components/ui.jsx'
 import { dateLong, ratingTone } from '../lib/format.js'
 
 const EVENT_STYLE = {
   goal: { icon: CircleDot, tone: 'text-[#c8ff4d]', bg: 'border-lime/40 bg-lime/[0.07]' },
+  penalty: { icon: AlertTriangle, tone: 'text-amber-300', bg: 'border-amber-400/25 bg-amber-500/[0.06]' },
+  corner: { icon: CircleDot, tone: 'text-[#c9b6ff]', bg: 'border-white/5 bg-white/[0.015]' },
+  buildup: { icon: Activity, tone: 'text-white/30', bg: 'border-transparent bg-transparent' },
   shot: { icon: Target, tone: 'text-white/40', bg: 'border-white/5 bg-white/[0.015]' },
   save: { icon: Shield, tone: 'text-[#9fc0ff]', bg: 'border-white/5 bg-white/[0.015]' },
   yellow: { icon: AlertTriangle, tone: 'text-amber-300', bg: 'border-amber-400/20 bg-amber-500/[0.05]' },
@@ -128,6 +132,8 @@ export default function Match() {
     ['Possession', state.home.stats.poss, state.away.stats.poss, '%'],
     ['Shots', state.home.stats.shots, state.away.stats.shots, ''],
     ['On target', state.home.stats.sot, state.away.stats.sot, ''],
+    ['Off target', state.home.stats.shots - state.home.stats.sot, state.away.stats.shots - state.away.stats.sot, ''],
+    ['Corners', state.home.stats.corners, state.away.stats.corners, ''],
     ['Expected goals', state.home.stats.xg.toFixed(2), state.away.stats.xg.toFixed(2), ''],
     ['Fouls', state.home.stats.fouls, state.away.stats.fouls, ''],
     ['Yellow cards', state.home.stats.yellow, state.away.stats.yellow, ''],
@@ -160,7 +166,7 @@ export default function Match() {
               <div className={clsx('mt-1 flex items-center justify-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.18em]',
                 finished ? 'text-white/45' : 'text-[#c8ff4d]')}>
                 {!finished && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#c8ff4d]" />}
-                {finished ? 'Full time' : minute === 0 ? 'Pre-match' : `${minute}'`}
+                {finished ? 'Full time' : minute === 0 ? 'Pre-match' : !playing ? `Paused · ${minute}'` : `${minute}'`}
               </div>
             </div>
             <div className="flex flex-col items-center text-center">
@@ -180,6 +186,15 @@ export default function Match() {
           )}
         </div>
       </Panel>
+
+      {!finished && state && minute > 0 && (
+        <LiveTicker
+          events={state.events}
+          minute={minute}
+          paused={!playing}
+          onToggle={() => setPlaying((p) => !p)}
+        />
+      )}
 
       {!finished && (
         <Panel className="flex flex-wrap items-center gap-2 p-3">
