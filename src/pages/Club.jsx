@@ -200,7 +200,7 @@ export default function Club() {
           <Panel className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div>
               <div className="kicker mb-1">Academy</div>
-              <div className="text-[12.5px] text-white/55">New prospects arrive every March. Youth development depends on facilities, coaching and playing time.</div>
+              <div className="text-[12.5px] text-white/55">Prospects arrive through your scouting network in the Youth Academy. Development depends on facilities, coaching and playing time.</div>
             </div>
             <Chip tone="violet"><GraduationCap size={11} /> Youth facilities {facilities.youth}/10</Chip>
           </Panel>
@@ -233,7 +233,7 @@ export default function Club() {
                   ))}
                 </tbody>
               </table>
-              {!youth.length && <Empty icon={GraduationCap} title="No academy players" text="Your next youth intake arrives in March." />}
+              {!youth.length && <Empty icon={GraduationCap} title="No academy players" text="Hire a scout in the Youth Academy to find prospects." />}
             </TableWrap>
           </Panel>
         </div>

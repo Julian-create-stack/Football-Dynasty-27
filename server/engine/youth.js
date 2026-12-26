@@ -45,9 +45,10 @@ export function generateYouthPlayer(saveId, club, season, date) {
   const used = new Set(db.prepare('SELECT squad_number FROM players WHERE save_id=? AND club_id=?').all(saveId, club.id).map((r) => r.squad_number))
   let num = 30
   while (used.has(num)) num++
-  db.prepare(`INSERT INTO players (save_id,id,name,first,last,nationality,position,alt,age,ovr,pot,club_id,wage,value,contract_start,contract_end,foot,height,weight,playstyles,attrs,morale,fitness,form,squad_number,squad_role,is_youth,training_focus,training_intensity,generated)
-    VALUES (?,?,?,?,?,?,?,'',?,?,?,?,?,?,?,?,'Right',?,?,?,?,75,100,0,?, 'Prospect',1,'Balanced','Normal',1)`)
-    .run(saveId, id, `${first} ${last}`, first, last, nat, position, age, ovr, pot, club.id, 800, Math.round((250000 + pot * 9000) / 10000) * 10000, date, season + 2, 165 + Math.floor(Math.random() * 20), 58 + Math.floor(Math.random() * 16), '', JSON.stringify(attrs), num)
+  const primeAge = 25 + Math.floor(Math.random() * 6)
+  db.prepare(`INSERT INTO players (save_id,id,name,first,last,nationality,position,alt,age,ovr,pot,club_id,wage,value,contract_start,contract_end,foot,height,weight,playstyles,attrs,morale,fitness,form,squad_number,squad_role,is_youth,training_focus,training_intensity,generated,prime_age)
+    VALUES (?,?,?,?,?,?,?,'',?,?,?,?,?,?,?,?,'Right',?,?,?,?,75,100,0,?, 'Prospect',1,'Balanced','Normal',1,?)`)
+    .run(saveId, id, `${first} ${last}`, first, last, nat, position, age, ovr, pot, club.id, 800, Math.round((250000 + pot * 9000) / 10000) * 10000, date, season + 2, 165 + Math.floor(Math.random() * 20), 58 + Math.floor(Math.random() * 16), '', JSON.stringify(attrs), num, primeAge)
   return { id, name: `${first} ${last}`, age, position, ovr, pot }
 }
 

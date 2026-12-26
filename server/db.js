@@ -300,6 +300,70 @@ CREATE TABLE IF NOT EXISTS job_offers (
   created_at TEXT,
   PRIMARY KEY (save_id, club_id)
 );
+
+CREATE TABLE IF NOT EXISTS scouts (
+  save_id TEXT NOT NULL,
+  id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  judgement INTEGER NOT NULL,
+  experience INTEGER NOT NULL,
+  status TEXT DEFAULT 'market',
+  market_season INTEGER,
+  hired_date TEXT,
+  months_used INTEGER DEFAULT 0,
+  allocation_season INTEGER,
+  mission_continent TEXT,
+  mission_country TEXT,
+  mission_positions TEXT,
+  mission_months INTEGER,
+  mission_start TEXT,
+  mission_end TEXT,
+  next_report TEXT,
+  PRIMARY KEY (save_id, id)
+);
+CREATE INDEX IF NOT EXISTS idx_scouts_save ON scouts(save_id, status);
+
+CREATE TABLE IF NOT EXISTS youth_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  save_id TEXT NOT NULL,
+  scout_id INTEGER,
+  scout_name TEXT,
+  date TEXT,
+  continent TEXT,
+  country TEXT,
+  positions TEXT,
+  player_ids TEXT,
+  read INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_youth_reports_save ON youth_reports(save_id, date);
+
+CREATE TABLE IF NOT EXISTS youth_prospects (
+  save_id TEXT NOT NULL,
+  player_id INTEGER NOT NULL,
+  scout_id INTEGER,
+  scout_name TEXT,
+  report_id INTEGER,
+  country TEXT,
+  continent TEXT,
+  pot_low INTEGER,
+  pot_high INTEGER,
+  discovered TEXT,
+  status TEXT DEFAULT 'prospect',
+  PRIMARY KEY (save_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS idx_youth_prospects_save ON youth_prospects(save_id, status);
+
+CREATE TABLE IF NOT EXISTS retirements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  save_id TEXT NOT NULL,
+  player_id INTEGER,
+  name TEXT,
+  age INTEGER,
+  club_id TEXT,
+  season INTEGER,
+  date TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_retirements_save ON retirements(save_id, season);
 `)
 
 // Older careers predate goalkeeper saves being tracked, so add the column on the fly.
@@ -319,5 +383,11 @@ ensureColumn('saves', 'sacked_club', 'sacked_club TEXT')
 ensureColumn('saves', 'sacked_season', 'sacked_season INTEGER')
 ensureColumn('saves', 'sacked_position', 'sacked_position INTEGER')
 ensureColumn('saves', 'sacked_target', 'sacked_target INTEGER')
+// The youth academy assigns every player a permanent prime age, and academy
+// players can ask for promotion once they turn 17.
+ensureColumn('players', 'prime_age', 'prime_age INTEGER')
+ensureColumn('players', 'promo_request_date', 'promo_request_date TEXT')
+// Careers created before the academy existed get a permanent prime age now.
+db.prepare('UPDATE players SET prime_age = 25 + (ABS(RANDOM()) % 6) WHERE prime_age IS NULL').run()
 
 export const nowIso = () => new Date().toISOString()

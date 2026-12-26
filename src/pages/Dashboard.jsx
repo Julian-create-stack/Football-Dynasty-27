@@ -33,8 +33,8 @@ export default function Dashboard() {
     } catch (e) { notify(e.message, 'error') } finally { setBusy(false) }
   }
 
-  const table = position?.table || []
-  const userRow = position?.row
+  const table = league?.table || []
+  const userRow = position
   const mini = table.slice(0, 5)
   const showUser = userRow && userRow.position > 5
 
