@@ -38,6 +38,8 @@ export function playerOut(row) {
     squadRole: row.squad_role,
     releaseClause: row.release_clause,
     isYouth: !!row.is_youth,
+    primeAge: row.prime_age ?? null,
+    promoRequestDate: row.promo_request_date || null,
     trainingFocus: row.training_focus,
     injuredUntil: row.injured_until,
     injuryType: row.injury_type,
@@ -143,7 +145,7 @@ export function acceptJobOffer(saveId, clubId) {
   return { ok: true, clubId }
 }
 
-const SAVE_TABLES = ['clubs', 'players', 'stats', 'fixtures', 'live_matches', 'transfers', 'news', 'shortlist', 'scout_reports', 'tactics', 'lineups', 'finances', 'season_history', 'trophies', 'negotiations', 'offers', 'injury_history', 'player_history', 'job_offers']
+const SAVE_TABLES = ['clubs', 'players', 'stats', 'fixtures', 'live_matches', 'transfers', 'news', 'shortlist', 'scout_reports', 'tactics', 'lineups', 'finances', 'season_history', 'trophies', 'negotiations', 'offers', 'injury_history', 'player_history', 'job_offers', 'scouts', 'youth_reports', 'youth_prospects', 'retirements']
 
 export function deleteSaveData(saveId) {
   const tx = db.transaction(() => {
@@ -240,6 +242,9 @@ export function createSave({ userId, clubId, managerName, slot = 1, name }) {
     insFin.run(id, clubId, preSeason, SEASON, 'Balance', 'Opening club balance', clubRows.find((c) => c.id === clubId).balance)
   })
   tx()
+
+  // Every player gets a permanent prime age, including a brand new career's squad.
+  db.prepare('UPDATE players SET prime_age = 25 + (ABS(RANDOM()) % 6) WHERE save_id=? AND prime_age IS NULL').run(id)
 
   const entrants = initialEuropeEntrants(clubRows)
   generateSeasonFixtures(db, id, SEASON, SEASON, clubRows, {

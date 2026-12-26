@@ -6,7 +6,11 @@ import {
   COMPETITION_NAMES, firstSaturdayOnOrAfter,
 } from './fixtures.js'
 import { aiTransferTick, generateIncomingOffers, aiRenewals, isWindowOpen, marketValue, wageExpectation } from './transfers.js'
-import { youthIntake, generateYouthPlayer } from './youth.js'
+import { generateYouthPlayer } from './youth.js'
+import {
+  processScouting, processPromotionRequests, processPromotionDeadlines,
+  resetScoutAllocations, aiYouthRecruitment, retirePlayers,
+} from './academy.js'
 import { autoLineup, POSITION_GROUP } from './positions.js'
 import { PAIR_TIER2, LEAGUES } from './data.js'
 import { evaluateSeason, objectiveFor, ordinal, pickJobOffers } from './board.js'
@@ -66,9 +70,9 @@ const FOCUS_KEYS = {
   Balanced: [],
 }
 
-function developPlayers(saveId, date, multiplier = 1) {
+export function developPlayers(saveId, date, multiplier = 1) {
   const rows = db.prepare(`SELECT p.id,p.age,p.ovr,p.pot,p.attrs,p.training_focus,p.training_intensity,p.injured_until,p.club_id,
-    c.training_facilities,c.reputation,c.tier FROM players p JOIN clubs c ON c.save_id=p.save_id AND c.id=p.club_id WHERE p.save_id=?`).all(saveId)
+    p.prime_age,p.is_youth, c.training_facilities,c.reputation,c.tier FROM players p JOIN clubs c ON c.save_id=p.save_id AND c.id=p.club_id WHERE p.save_id=?`).all(saveId)
   const stats = db.prepare('SELECT player_id, apps FROM stats WHERE save_id=? AND season=?').all(saveId, getSave(saveId).season)
   const appsMap = new Map(stats.map((s) => [s.player_id, s.apps]))
   const upd = db.prepare('UPDATE players SET ovr=?, attrs=?, position=?, alt=?, injured_until=?, injury_type=? WHERE save_id=? AND id=?')
@@ -87,9 +91,15 @@ function developPlayers(saveId, date, multiplier = 1) {
       const fac = (p.training_facilities || 6) / 7
       const room = Math.max(0, p.pot - ovr)
       const apps = appsMap.get(p.id) || 0
-      const playFactor = apps >= 8 ? 1.12 : apps >= 3 ? 1.0 : 0.82
-      const base = age <= 17 ? 0.10 : age <= 19 ? 0.085 : age <= 21 ? 0.07 : age <= 23 ? 0.05 : age <= 25 ? 0.032 : age <= 27 ? 0.018 : age <= 29 ? 0.007 : 0
-      const chance = base * intensity * fac * playFactor * Math.min(1, room / 10) * multiplier
+      const playFactor = p.is_youth ? 1.0 : apps >= 8 ? 1.12 : apps >= 3 ? 1.0 : 0.82
+      // Development is front-loaded: the remaining gap is spread over the years
+      // left before the player's prime age, with roughly twice the annual gain
+      // while he is still young. Potential stays the hard ceiling.
+      const prime = p.prime_age || 27
+      const yearsToPrime = Math.max(0, prime - age)
+      const ageFraction = (age - 14) / Math.max(1, prime - 14)
+      const annual = yearsToPrime > 0 ? Math.min(5, (room / yearsToPrime) * (ageFraction < 0.3 ? 2 : 1)) : 0
+      const chance = (annual / 52) * intensity * fac * playFactor * multiplier
       if (room > 0 && Math.random() < chance) {
         ovr += 1
         const focus = (p.training_focus || 'Balanced').replace('Position:', '')
@@ -107,7 +117,7 @@ function developPlayers(saveId, date, multiplier = 1) {
           attrs[k] = Math.min(99, (attrs[k] || 50) + 1)
         }
       }
-      if (age >= 29 && Math.random() < (age - 28) * 0.006 * multiplier) {
+      if (age > prime && Math.random() < (age - prime) * 0.006 * multiplier) {
         ovr = Math.max(40, ovr - 1)
         for (const k of ['pace', 'acceleration', 'sprint_speed']) attrs[k] = Math.max(35, (attrs[k] || 60) - (age >= 32 ? 2 : 1))
       }
@@ -182,10 +192,6 @@ function processDaily(saveId, date, save) {
     })
     tx()
   }
-  if (date === `${save.season + 1}-03-01`) {
-    const existing = db.prepare("SELECT id FROM news WHERE save_id=? AND type='youth' AND date=?").get(saveId, date)
-    if (!existing) youthIntake(saveId, save.season, date)
-  }
   const windowOpen = date === `${save.season}-07-01` || date === `${save.season + 1}-01-01`
   if (windowOpen) {
     aiTransferTick(saveId, 90)
@@ -200,6 +206,11 @@ function processDaily(saveId, date, save) {
   if (date === `${save.season}-09-01` || date === `${save.season + 1}-01-31`) {
     addNews(saveId, { date, type: 'transfer', clubId: save.club_id, title: 'Transfer window closes', body: 'The transfer window has closed until the next registration period.' })
   }
+  // Youth academy: monthly scouting reports, scouts returning, and the
+  // one-month deadline on academy players who want first-team football.
+  processScouting(saveId, date, save)
+  processPromotionRequests(saveId, date, save)
+  processPromotionDeadlines(saveId, date, save)
 }
 
 export function advance(saveId, { mode = 'next-match', days = 1 } = {}) {
@@ -425,6 +436,11 @@ export function rolloverSeason(saveId) {
     }
   }
 
+  // Veterans retire so squads turn over, then every AI club brings in one to
+  // three 17-19 year olds whose quality follows its division and finish.
+  retirePlayers(saveId, season, date, save.club_id)
+  aiYouthRecruitment(saveId, season, date, finalPos, save.club_id)
+
   maintainSquads(saveId, season, date, save.club_id)
   developPlayers(saveId, date, 6)
 
@@ -498,6 +514,9 @@ export function rolloverSeason(saveId) {
 
   db.prepare('UPDATE saves SET season=?, date=?, season_start=?, season_end=?, updated_at=? WHERE id=?')
     .run(newSeason, preSeason, window.start, window.seasonEnd, new Date().toISOString(), saveId)
+
+  // Scouts get their six months back for the new season, and the hiring market refreshes.
+  resetScoutAllocations(saveId, newSeason)
 
   const user = getClubRow(saveId, save.club_id)
   const seasonTitle = `Season ${newSeason}/${String(newSeason + 1).slice(2)} begins`

@@ -9,6 +9,7 @@ import Squad from './pages/Squad.jsx'
 import Players from './pages/Players.jsx'
 import PlayerProfile from './pages/PlayerProfile.jsx'
 import Scouting from './pages/Scouting.jsx'
+import Youth from './pages/Youth.jsx'
 import Transfers from './pages/Transfers.jsx'
 import Competitions from './pages/Competitions.jsx'
 import Fixtures from './pages/Fixtures.jsx'
@@ -29,6 +30,7 @@ export default function App() {
           <Route path="/players" element={<Players />} />
           <Route path="/players/:id" element={<PlayerProfile />} />
           <Route path="/scouting" element={<Scouting />} />
+          <Route path="/youth" element={<Youth />} />
           <Route path="/transfers" element={<Transfers />} />
           <Route path="/competitions" element={<Competitions />} />
           <Route path="/fixtures" element={<Fixtures />} />

@@ -13,6 +13,10 @@ import { evaluateTransferOffer, evaluateContractOffer, releasePlayer, promoteYou
 import { FORMATIONS, SQUAD_ROLES, formationSlots, POSITION_LABEL, POSITION_GROUP, autoLineup } from './engine/positions.js'
 import { TOP_LEAGUES, SECOND_LEAGUES, SEED_CLUBS, LEAGUES, PAIR_TIER2 } from './engine/data.js'
 import { COMPETITION_NAMES, CUP_BY_COUNTRY, repairUclFormat } from './engine/fixtures.js'
+import {
+  academyState, hireScout, startMission, recruitProspect, removeAcademyPlayer,
+  promoteAcademyPlayer, markReportsRead,
+} from './engine/academy.js'
 
 // Careers seeded before the 36-club league phase are moved over on boot.
 repairUclFormat(db)
@@ -411,6 +415,8 @@ api.get('/players', withSave((req, res, save) => {
 api.get('/players/:id', withSave((req, res, save) => {
   const p = getPlayerRow(save.id, req.params.id)
   if (!p) return res.status(404).json({ error: 'Player not found' })
+  // Unrecruited prospects stay inside the academy, where potential is only an estimate.
+  if (p.is_youth === 2) return res.status(404).json({ error: 'That prospect is only available in the youth academy' })
   const club = p.club_id ? getClubRow(save.id, p.club_id) : null
   const current = getPlayerStats(save.id, p.id, save.season)
   const career = db.prepare('SELECT SUM(apps) apps, SUM(goals) goals, SUM(assists) assists, SUM(minutes) minutes, SUM(rating_sum) rs, SUM(apps) a FROM stats WHERE save_id=? AND player_id=?').get(save.id, p.id)
@@ -654,7 +660,6 @@ api.get('/calendar', withSave((req, res, save) => {
     { date: `${save.season}-09-01`, label: 'Transfer window closes', type: 'window' },
     { date: `${save.season + 1}-01-01`, label: 'Winter transfer window opens', type: 'window' },
     { date: `${save.season + 1}-01-31`, label: 'Winter transfer window closes', type: 'window' },
-    { date: `${save.season + 1}-03-01`, label: 'Youth intake', type: 'youth' },
     { date: save.season_end, label: 'Season ends', type: 'season' },
     ...squad.filter((p) => p.contractEnd <= save.season + 1).slice(0, 8).map((p) => ({ date: save.season_end, label: `${p.name} contract expires`, type: 'contract' })),
   ].filter((k) => k.date.startsWith(month)).sort((a, b) => a.date.localeCompare(b.date))
@@ -679,6 +684,47 @@ api.get('/club', withSave((req, res, save) => {
     stadium: { name: club.stadium, capacity: club.capacity },
     facilities: { training: club.training_facilities, youth: club.youth_facilities, scouting: club.scouting },
   })
+}))
+
+// ------------------------------------------------------------------ academy
+
+api.get('/youth', withSave((req, res, save) => {
+  res.json(academyState(save.id, save))
+}))
+
+api.post('/youth/hire', withSave((req, res, save) => {
+  const { scoutId } = req.body || {}
+  if (!scoutId) return res.status(400).json({ error: 'Choose a scout to hire' })
+  try { res.json(hireScout(save.id, Number(scoutId))) } catch (e) { res.status(400).json({ error: e.message }) }
+}))
+
+api.post('/youth/mission', withSave((req, res, save) => {
+  const { scoutId, continent, country, positions, months } = req.body || {}
+  if (!scoutId) return res.status(400).json({ error: 'Choose a scout' })
+  try { res.json(startMission(save.id, Number(scoutId), { continent, country, positions, months })) }
+  catch (e) { res.status(400).json({ error: e.message }) }
+}))
+
+api.post('/youth/recruit', withSave((req, res, save) => {
+  const { playerId } = req.body || {}
+  if (!playerId) return res.status(400).json({ error: 'Choose a prospect' })
+  try { res.json(recruitProspect(save.id, Number(playerId))) } catch (e) { res.status(400).json({ error: e.message }) }
+}))
+
+api.post('/youth/remove', withSave((req, res, save) => {
+  const { playerId } = req.body || {}
+  if (!playerId) return res.status(400).json({ error: 'Choose a youth player' })
+  try { res.json(removeAcademyPlayer(save.id, Number(playerId))) } catch (e) { res.status(400).json({ error: e.message }) }
+}))
+
+api.post('/youth/promote', withSave((req, res, save) => {
+  const { playerId } = req.body || {}
+  if (!playerId) return res.status(400).json({ error: 'Choose a youth player' })
+  try { res.json(promoteAcademyPlayer(save.id, Number(playerId))) } catch (e) { res.status(400).json({ error: e.message }) }
+}))
+
+api.post('/youth/reports/read', withSave((req, res, save) => {
+  res.json(markReportsRead(save.id))
 }))
 
 api.get('/match/:id', withSave((req, res, save) => {

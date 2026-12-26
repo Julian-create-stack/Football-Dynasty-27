@@ -227,7 +227,7 @@ export function aiTransferTick(saveId, maxDeals = 8) {
   if (!isWindowOpen(save.date)) return 0
   const clubs = db.prepare('SELECT * FROM clubs WHERE save_id=?').all(saveId)
   const userClub = save.club_id
-  const freeAgents = db.prepare('SELECT * FROM players WHERE save_id=? AND club_id IS NULL ORDER BY ovr DESC LIMIT 60').all(saveId)
+  const freeAgents = db.prepare('SELECT * FROM players WHERE save_id=? AND club_id IS NULL AND is_youth=0 ORDER BY ovr DESC LIMIT 60').all(saveId)
   const period = transferPeriod(save.date)
   const movedThisWindow = new Set(period
     ? db.prepare('SELECT DISTINCT player_id FROM transfers WHERE save_id=? AND date>=? AND date<=?').all(saveId, period.start, period.end).map((r) => r.player_id)
